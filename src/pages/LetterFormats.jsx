@@ -51,6 +51,7 @@ export default function LetterFormats() {
   const [department, setDepartment] = useState(() => (user?.role === 'instructor' && user?.department ? user.department : 'All'));
   const [description, setDescription] = useState('');
   const [attachedFile, setAttachedFile] = useState(null); // { name, type, size, data }
+  const [isDragging, setIsDragging] = useState(false);
 
   const [viewingFile, setViewingFile] = useState(null);
   const fileInputRef = useRef(null);
@@ -62,24 +63,8 @@ export default function LetterFormats() {
       try {
         const remote = await letterTemplatesAPI.getAll();
         if (Array.isArray(remote) && isMounted) {
-          if (remote.length > 0) {
-            setTemplates(remote);
-            try { localStorage.setItem('nstp_letter_templates', JSON.stringify(remote)); } catch (_) {}
-          } else {
-            // If database is empty, migrate any pre-existing templates in localStorage to the database
-            const local = JSON.parse(localStorage.getItem('nstp_letter_templates') || '[]');
-            if (Array.isArray(local) && local.length > 0) {
-              for (const item of local) {
-                if (item.file && item.file.data) {
-                  await letterTemplatesAPI.create(item).catch(() => {});
-                }
-              }
-              const reloaded = await letterTemplatesAPI.getAll().catch(() => local);
-              if (isMounted && Array.isArray(reloaded) && reloaded.length > 0) {
-                setTemplates(reloaded);
-              }
-            }
-          }
+          setTemplates(remote);
+          try { localStorage.setItem('nstp_letter_templates', JSON.stringify(remote)); } catch (_) {}
         }
       } catch (err) {
         console.warn('Notice loading letter templates:', err.message);
@@ -112,25 +97,59 @@ export default function LetterFormats() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [viewingFile, showAddModal, sidebarOpen]);
 
-  const handleFileChange = (e) => {
-    const file = e.target.files[0];
+  const processFile = (file) => {
     if (!file) return;
 
-    if (file.size > 10 * 1024 * 1024) {
-      showToast('File size exceeds 10MB limit.', 'warning');
+    // Generous limit: up to 100MB for official scanned forms, PDF guidelines, and docs
+    if (file.size > 100 * 1024 * 1024) {
+      showToast('File size exceeds 100MB limit. Please upload a file under 100MB.', 'warning');
       return;
     }
+
+    const formattedSize = file.size >= 1024 * 1024
+      ? (file.size / (1024 * 1024)).toFixed(2) + ' MB'
+      : (file.size / 1024).toFixed(1) + ' KB';
 
     const reader = new FileReader();
     reader.onload = () => {
       setAttachedFile({
         name: file.name,
         type: file.type,
-        size: (file.size / 1024).toFixed(1) + ' KB',
+        size: formattedSize,
         data: reader.result
       });
+      showToast(`Selected document: ${file.name} (${formattedSize})`, 'success');
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      processFile(file);
+    }
+  };
+
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    const files = e.dataTransfer?.files;
+    if (files && files.length > 0) {
+      processFile(files[0]);
+    }
   };
 
   const handleSaveTemplate = (e) => {
@@ -186,8 +205,27 @@ export default function LetterFormats() {
       showToast(`New ${targetDept} letter format saved successfully!`, 'success');
     }
 
+    const saveTemplatesToStorage = (list) => {
+      try {
+        const sanitized = (list || []).map(t => {
+          if (t.file?.data && t.file.data.length > 200000) {
+            return {
+              ...t,
+              file: {
+                name: t.file.name,
+                type: t.file.type,
+                size: t.file.size
+              }
+            };
+          }
+          return t;
+        });
+        localStorage.setItem('nstp_letter_templates', JSON.stringify(sanitized));
+      } catch (_) {}
+    };
+
     setTemplates(updated);
-    try { localStorage.setItem('nstp_letter_templates', JSON.stringify(updated)); } catch {}
+    saveTemplatesToStorage(updated);
 
     if (user?.role === 'instructor' && user?.department) {
       setActiveTab(user.department);
@@ -216,7 +254,15 @@ export default function LetterFormats() {
     letterTemplatesAPI.delete(target.id).catch(() => {});
     const updated = templates.filter(t => t.id !== target.id);
     setTemplates(updated);
-    try { localStorage.setItem('nstp_letter_templates', JSON.stringify(updated)); } catch {}
+    try {
+      const sanitized = updated.map(t => {
+        if (t.file?.data && t.file.data.length > 200000) {
+          return { ...t, file: { name: t.file.name, type: t.file.type, size: t.file.size } };
+        }
+        return t;
+      });
+      localStorage.setItem('nstp_letter_templates', JSON.stringify(sanitized));
+    } catch (_) {}
     setTemplateToDelete(null);
     showToast('Letter format deleted successfully.', 'info');
   };
@@ -253,8 +299,8 @@ export default function LetterFormats() {
     return ['All', 'ROTC', 'CWTS', 'LTS'];
   }, [user]);
 
-  const sourceTemplates = viewingArchive && archiveViewData?.letterData && archiveViewData.letterData.length > 0
-    ? archiveViewData.letterData
+  const sourceTemplates = viewingArchive
+    ? (Array.isArray(archiveViewData?.letterData) ? archiveViewData.letterData : (archiveViewData?.data?.letterData || []))
     : templates;
 
   const filteredTemplates = useMemo(() => {
@@ -417,27 +463,31 @@ export default function LetterFormats() {
             </div>
             <h3 className="text-lg font-black text-emerald-950">No Letter Formats Found</h3>
             <p className="text-gray-500 text-xs sm:text-sm mt-1 mb-6 leading-relaxed">
-              {searchTerm || activeTab !== 'All'
-                ? `No letter formats match your filter "${activeTab}" or search query.`
-                : 'The letter format list is empty. Click the button below to upload or create a letter format.'}
+              {viewingArchive
+                ? `No letter formats were recorded for Batch ${archiveViewData?.year || ''}.`
+                : (searchTerm || activeTab !== 'All'
+                  ? `No letter formats match your filter "${activeTab}" or search query.`
+                  : 'The letter format list is empty. Click the button below to upload or create a letter format.')}
             </p>
-            <div className="flex items-center justify-center gap-3 flex-wrap">
-              <button
-                type="button"
-                onClick={() => {
-                  setTitle('');
-                  setDescription('');
-                  setDepartment(user?.role === 'instructor' && user?.department ? user.department : 'All');
-                  setAttachedFile(null);
-                  setEditingTemplate(null);
-                  setShowAddModal(true);
-                }}
-                className="inline-flex items-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-5 py-2.5 rounded-xl text-xs sm:text-sm transition-all shadow-md active:scale-95 cursor-pointer"
-              >
-                <Plus className="w-4 h-4 text-amber-400" />
-                <span>Add Letter Format</span>
-              </button>
-            </div>
+            {!viewingArchive && (
+              <div className="flex items-center justify-center gap-3 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTitle('');
+                    setDescription('');
+                    setDepartment(user?.role === 'instructor' && user?.department ? user.department : 'All');
+                    setAttachedFile(null);
+                    setEditingTemplate(null);
+                    setShowAddModal(true);
+                  }}
+                  className="inline-flex items-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-5 py-2.5 rounded-xl text-xs sm:text-sm transition-all shadow-md active:scale-95 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 text-amber-400" />
+                  <span>Add Letter Format</span>
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -500,13 +550,24 @@ export default function LetterFormats() {
                 </div>
 
                 <div className="flex items-center justify-between gap-2 mt-4 pt-3 border-t border-gray-100">
-                  <span className="text-[11px] text-gray-400 font-medium">
-                    By {item.createdBy}
-                  </span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] text-gray-400 font-medium">
+                      By {item.createdBy}
+                    </span>
+                    {item.createdByRole === 'admin' || item.createdBy === 'Admin' || item.createdBy === 'NSTP Administrator' ? (
+                      <span className="text-[9.5px] font-black uppercase px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 border border-emerald-300" title="Persistent across all batches">
+                        Official Template
+                      </span>
+                    ) : (
+                      <span className="text-[9.5px] font-black uppercase px-2 py-0.5 rounded-md bg-purple-100 text-purple-900 border border-purple-300" title="Batch-specific format uploaded by instructor">
+                        Batch Format
+                      </span>
+                    )}
+                  </div>
 
                   <div className="flex items-center gap-1.5">
-                    {/* Instructors can ONLY edit/delete letters belonging to their own department; Admins can manage any */}
-                    {(user?.role === 'admin' || (user?.role === 'instructor' && item.department === user?.department)) && (
+                    {/* Instructors can ONLY edit/delete letters belonging to their own department; Admins can manage any (Disabled in Archive Mode) */}
+                    {!viewingArchive && (user?.role === 'admin' || (user?.role === 'instructor' && item.department === user?.department)) && (
                       <>
                         <button
                           type="button"
@@ -641,31 +702,69 @@ export default function LetterFormats() {
                   />
                   
                   {attachedFile ? (
-                    <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-center justify-between">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Paperclip className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <div
+                      onDragOver={handleDragOver}
+                      onDragLeave={handleDragLeave}
+                      onDrop={handleDrop}
+                      className={`border rounded-xl p-3 flex items-center justify-between transition-all ${
+                        isDragging
+                          ? 'bg-emerald-100 border-2 border-dashed border-emerald-600 ring-2 ring-emerald-500/40 scale-[1.01]'
+                          : 'bg-emerald-50 border-emerald-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-emerald-200/70 flex items-center justify-center shrink-0">
+                          <Paperclip className="w-4 h-4 text-emerald-800" />
+                        </div>
                         <div className="min-w-0">
                           <p className="text-xs font-bold text-emerald-950 truncate">{attachedFile.name}</p>
-                          <p className="text-[10px] text-emerald-700 font-medium">{attachedFile.size}</p>
+                          <p className="text-[10px] text-emerald-700 font-medium">
+                            {attachedFile.size} {isDragging ? '• Drop new file to replace' : ''}
+                          </p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setAttachedFile(null)}
-                        className="text-rose-600 hover:text-rose-800 text-xs font-bold p-1 hover:bg-rose-50 rounded-lg"
-                      >
-                        Remove
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="px-2.5 py-1 text-emerald-800 hover:bg-emerald-200/80 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                        >
+                          Change
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAttachedFile(null)}
+                          className="px-2.5 py-1 text-rose-600 hover:text-rose-800 hover:bg-rose-100/70 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
                   ) : (
-                    <button
-                      type="button"
+                    <div
+                      role="button"
+                      tabIndex={0}
                       onClick={() => fileInputRef.current?.click()}
-                      className="w-full py-3 px-4 border-2 border-dashed border-emerald-300 hover:border-emerald-500 rounded-xl bg-emerald-50/40 hover:bg-emerald-50 text-emerald-900 text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click(); } }}
+                      onDragOver={handleDragOver}
+                      onDragLeave={handleDragLeave}
+                      onDrop={handleDrop}
+                      className={`w-full py-4 px-4 border-2 border-dashed rounded-xl transition-all flex flex-col sm:flex-row items-center justify-center gap-2 cursor-pointer shadow-2xs select-none ${
+                        isDragging
+                          ? 'border-emerald-600 bg-emerald-100 ring-4 ring-emerald-500/30 scale-[1.01]'
+                          : 'border-emerald-300 hover:border-emerald-500 bg-emerald-50/40 hover:bg-emerald-50 text-emerald-900'
+                      }`}
                     >
-                      <Paperclip className="w-4 h-4 text-emerald-700" />
-                      <span>Click to Select Document (PDF, Word, or Image) *</span>
-                    </button>
+                      <div className="flex items-center gap-2 text-emerald-800">
+                        <Paperclip className={`w-4 h-4 text-emerald-700 transition-transform ${isDragging ? 'scale-125 animate-bounce' : ''}`} />
+                        <span className="text-xs font-bold">
+                          {isDragging ? 'Drop file here to upload' : 'Drag & drop or click to select document'}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-emerald-700/80 font-medium">
+                        (PDF, Word, or Image up to 100MB) *
+                      </span>
+                    </div>
                   )}
                 </div>
 

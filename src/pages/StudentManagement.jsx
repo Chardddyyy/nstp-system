@@ -12,7 +12,7 @@ import {
   Users, Calendar, Plus, Search, Filter,
   Edit, Trash2, Download, X, Menu, Archive, RotateCcw,
   CheckCircle, AlertCircle, FileSpreadsheet, UserPlus, GraduationCap, User, Phone, Heart, Pencil, FileText, Camera, Upload, SwitchCamera, Eye,
-  ChevronLeft, ChevronRight, Award, Layers, CheckSquare, Square, Printer, CreditCard
+  ChevronLeft, ChevronRight, Award, Layers, CheckSquare, Square, Printer, CreditCard, UserX
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Sidebar from '../components/layout/Sidebar';
@@ -63,7 +63,9 @@ function getArchived2x2Photo(s) {
 
 function getArchivedCorDoc(s, batchYear) {
   if (!s) return null;
-  const direct = s.registrationPhoto || s.registration_photo || s.reg_form || s.cor || s.coe || s.photoUrl || s.corUrl;
+  const photo = s.id_photo_2x2 || s.photo || s.idPhoto2x2;
+  const direct = s.registrationPhoto || s.registration_photo || s.reg_form || s.cor || s.coe || s.corUrl;
+  if (direct && photo && direct === photo) return null;
   if (direct) return direct;
   const sName = s.name || `${s.lastName || ''}, ${s.firstName || ''}`.trim() || 'Student';
   const sId = s.studentId || s.id || '2023-00000';
@@ -83,7 +85,7 @@ const getAvailableSectionsForDept = (dept, count = 10) => {
 };
 
 function StudentManagement() {
-  const { user, logout, students, setStudents, addStudent, updateStudent, deleteStudent, refreshData, viewingArchive, archiveViewData, setViewingArchive, setArchiveViewData, currentBatch, showToast } = useAuth();
+  const { user, logout, students, setStudents, addStudent, updateStudent, deleteStudent, dropStudent, restoreStudent, refreshData, viewingArchive, archiveViewData, setViewingArchive, setArchiveViewData, currentBatch, showToast } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const isAdmin = user?.role === 'admin';
@@ -92,11 +94,20 @@ function StudentManagement() {
   const paramCourse = searchParams.get('course') || searchParams.get('program');
   const paramSection = searchParams.get('section') || searchParams.get('nstpSection');
   const paramSearch = searchParams.get('search') || searchParams.get('q');
+  const paramEnrollmentType = searchParams.get('enrollment_type') || searchParams.get('enrollmentType');
+  const paramTab = searchParams.get('tab');
 
   const [searchTerm, setSearchTerm] = useState(paramSearch || '');
   const [filterDept, setFilterDept] = useState(paramDept || 'All');
   const [filterCourse, setFilterCourse] = useState(paramCourse || 'All');
   const [filterNstpSection, setFilterNstpSection] = useState(paramSection || 'All');
+  const [filterEnrollmentType, setFilterEnrollmentType] = useState(paramEnrollmentType || 'All'); // 'All' | 'Regular' | 'Cross Enrollment'
+  const [studentViewTab, setStudentViewTab] = useState(paramTab === 'dropped' ? 'dropped' : 'active'); // 'active' | 'dropped'
+  const [dropFilterType, setDropFilterType] = useState('All'); // 'All' | 'Official Drop' | 'Unofficial Drop'
+  const [dropModalStudent, setDropModalStudent] = useState(null);
+  const [dropModalType, setDropModalType] = useState('Official Drop'); // 'Official Drop' | 'Unofficial Drop'
+  const [dropModalReason, setDropModalReason] = useState('');
+  const [isSubmittingDrop, setIsSubmittingDrop] = useState(false);
 
   // Synchronize filters when URL query params change (e.g. from Dashboard View -> links)
   useEffect(() => {
@@ -107,10 +118,11 @@ function StudentManagement() {
     }
     if (paramCourse) setFilterCourse(paramCourse);
     if (paramSection) setFilterNstpSection(paramSection);
+    if (paramEnrollmentType) setFilterEnrollmentType(paramEnrollmentType);
     if (!isAdmin && (searchParams.get('tab') === 'grades' || searchParams.get('grades') === 'true' || searchParams.get('action') === 'grades')) {
       setShowGradesModal(true);
     }
-  }, [paramDept, paramCourse, paramSection, paramSearch, searchParams, isAdmin]);
+  }, [paramDept, paramCourse, paramSection, paramSearch, paramEnrollmentType, searchParams, isAdmin]);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState(null);
@@ -180,7 +192,7 @@ function StudentManagement() {
     loadGradesData();
     const handleGradesUpdated = () => {
       loadGradesData();
-      try { refreshData?.(); } catch (_) {}
+      try { refreshData?.(); } catch (_) { }
     };
     window.addEventListener('nstp:grades-updated', handleGradesUpdated);
     return () => window.removeEventListener('nstp:grades-updated', handleGradesUpdated);
@@ -241,7 +253,7 @@ function StudentManagement() {
       grade2
     };
   }, [gradesMap]);
-  
+
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
@@ -260,12 +272,14 @@ function StudentManagement() {
     province: '',
     address: '',
     department: '',
+    enrollment_type: 'Regular',
     year: '',
     yearLevel: '',
     program: '',
     section: '',
     nstp_section: '',
     contactNumber: '',
+    birthDate: '',
     birthMonth: '',
     birthDay: '',
     birthYear: '',
@@ -356,7 +370,7 @@ function StudentManagement() {
     canvas.width = 600;
     canvas.height = 600;
     const ctx = canvas.getContext('2d');
-    
+
     // Front camera mirror selfie effect
     if (facingMode === 'user') {
       ctx.translate(600, 0);
@@ -369,9 +383,7 @@ function StudentManagement() {
       setFormData(prev => ({
         ...prev,
         id_photo_2x2: compressed,
-        photo: compressed,
-        registrationPhoto: compressed,
-        registration_photo: compressed
+        photo: compressed
       }));
     });
     closeCameraModal();
@@ -494,12 +506,19 @@ function StudentManagement() {
     };
 
     // Auto-calculate age if birthMonth, birthDay, birthYear are present
-    const m = name === 'birthMonth' ? newValue : updated.birthMonth;
-    const d = name === 'birthDay' ? newValue : updated.birthDay;
-    const y = name === 'birthYear' ? newValue : updated.birthYear;
+    const rawM = name === 'birthMonth' ? newValue : updated.birthMonth;
+    const rawD = name === 'birthDay' ? newValue : updated.birthDay;
+    const rawY = name === 'birthYear' ? newValue : updated.birthYear;
+    const m = parseInt(rawM, 10);
+    const d = parseInt(rawD, 10);
+    let yStr = String(rawY || '').trim();
+    let y = parseInt(yStr, 10);
+    if (yStr.length === 2 && y >= 0) {
+      y = y <= 30 ? 2000 + y : 1900 + y;
+    }
 
-    if (m && d && y && y.length === 4) {
-      const birth = new Date(parseInt(y), parseInt(m) - 1, parseInt(d));
+    if (m && d && y && m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900 && y <= new Date().getFullYear()) {
+      const birth = new Date(y, m - 1, d);
       if (!isNaN(birth.getTime())) {
         const today = new Date();
         let calcAge = today.getFullYear() - birth.getFullYear();
@@ -507,8 +526,12 @@ function StudentManagement() {
         if (mDiff < 0 || (mDiff === 0 && today.getDate() < birth.getDate())) {
           calcAge--;
         }
-        updated.age = calcAge >= 0 && calcAge <= 120 ? calcAge.toString() : '';
+        if (calcAge >= 0 && calcAge <= 120) {
+          updated.age = calcAge.toString();
+        }
       }
+    } else if (name === 'age') {
+      updated.age = newValue;
     }
 
     setFormData(updated);
@@ -519,11 +542,47 @@ function StudentManagement() {
       studentId: '', lastName: '', firstName: '', middleName: '', suffix: '', name: '',
       email: '', street: '', municipality: '', province: '', address: '',
       department: '', year: '', yearLevel: '', program: '', section: '', nstp_section: '',
-      contactNumber: '09', birthMonth: '', birthDay: '', birthYear: '', age: '',
+      contactNumber: '09', birthDate: '', birthMonth: '', birthDay: '', birthYear: '', age: '',
       civilStatus: '', sex: '', gender: '', registeredVoter: '', height: '', weight: '', bloodType: '',
       facebookAccount: '', emergencyContact: '', emergencyName: '', emergencyNumber: '09'
     });
   };
+
+  // Auto-synchronize and compute age whenever birthDate or birthMonth, birthDay, birthYear change
+  useEffect(() => {
+    let m = parseInt(formData.birthMonth, 10);
+    let d = parseInt(formData.birthDay, 10);
+    let yStr = String(formData.birthYear || '').trim();
+    let y = parseInt(yStr, 10);
+    if ((!m || !d || !y) && formData.birthDate) {
+      const parts = String(formData.birthDate).split('-');
+      if (parts.length === 3) {
+        y = parseInt(parts[0], 10);
+        m = parseInt(parts[1], 10);
+        d = parseInt(parts[2], 10);
+      }
+    }
+    if (yStr.length === 2 && y >= 0) {
+      y = y <= 30 ? 2000 + y : 1900 + y;
+    }
+    if (m && d && y && m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900 && y <= new Date().getFullYear()) {
+      const birth = new Date(y, m - 1, d);
+      if (!isNaN(birth.getTime())) {
+        const today = new Date();
+        let calcAge = today.getFullYear() - birth.getFullYear();
+        const mDiff = today.getMonth() - birth.getMonth();
+        if (mDiff < 0 || (mDiff === 0 && today.getDate() < birth.getDate())) {
+          calcAge--;
+        }
+        if (calcAge >= 0 && calcAge <= 120) {
+          const ageStr = calcAge.toString();
+          if (formData.age !== ageStr) {
+            setFormData(prev => ({ ...prev, age: ageStr }));
+          }
+        }
+      }
+    }
+  }, [formData.birthMonth, formData.birthDay, formData.birthYear, formData.birthDate, formData.age]);
 
   const handleDepartmentSelect = (targetDept) => {
     if (!targetDept) {
@@ -533,14 +592,14 @@ function StudentManagement() {
     const currentDept = formData.department;
     if (targetDept === currentDept) return;
 
-    const fullTrackName = targetDept === 'CWTS' ? 'CWTS (Civic Welfare Training Service)' 
-                        : targetDept === 'ROTC' ? 'ROTC (Reserve Officers\' Training Corps)' 
-                        : targetDept === 'LTS' ? 'LTS (Literacy Training Service)' : targetDept;
+    const fullComponentName = targetDept === 'CWTS' ? 'CWTS (Civic Welfare Training Service)'
+      : targetDept === 'ROTC' ? 'ROTC (Reserve Officers\' Training Corps)'
+        : targetDept === 'LTS' ? 'LTS (Literacy Training Service)' : targetDept;
 
     setConfirmDialog({
       confirmText: 'Confirm Selection',
       isDelete: false,
-      message: `Confirm NSTP Track Selection:\n\nAre you sure you want to select "${fullTrackName}" for this student?`,
+      message: `Confirm NSTP Component Selection:\n\nAre you sure you want to select "${fullComponentName}" for this student?`,
       onConfirm: () => {
         setFormData(prev => ({
           ...prev,
@@ -645,13 +704,13 @@ function StudentManagement() {
   const handleBatchAssignSection = async () => {
     if (selectedStudentIds.size === 0) return;
     const ids = Array.from(selectedStudentIds);
-    const batchTrack = String(batchNstpSection || '').split(' ')[0].toUpperCase();
+    const batchComponent = String(batchNstpSection || '').split(' ')[0].toUpperCase();
     const mismatched = ids
       .map((id) => students.find((s) => (s.id || s.studentId) === id || s.id === id || s.studentId === id))
-      .filter((s) => s && s.department && s.department.toUpperCase() !== batchTrack);
+      .filter((s) => s && s.department && s.department.toUpperCase() !== batchComponent);
 
     if (mismatched.length > 0) {
-      showToast(`Cannot assign ${batchNstpSection} to students outside ${batchTrack} track. ${mismatched.length} student(s) selected belong to another track.`, 'warning');
+      showToast(`Cannot assign ${batchNstpSection} to students outside ${batchComponent} component. ${mismatched.length} student(s) selected belong to another component.`, 'warning');
       return;
     }
     try {
@@ -671,7 +730,7 @@ function StudentManagement() {
       }
       await studentsAPI.batchAssignSection(ids, batchNstpSection);
       if (typeof refreshData === 'function') {
-        try { await refreshData(); } catch (_) {}
+        try { await refreshData(); } catch (_) { }
       }
       setBatchAssignFeedback(`Successfully assigned ${ids.length} student(s) to ${batchNstpSection}!`);
       setSelectedStudentIds(new Set());
@@ -706,6 +765,40 @@ function StudentManagement() {
   };
 
   const handleAddStudent = () => {
+    if (formData.birthDate && (!formData.birthMonth || !formData.birthDay || !formData.birthYear || !formData.age)) {
+      const parts = String(formData.birthDate).split('-');
+      if (parts.length === 3) {
+        formData.birthYear = parts[0];
+        formData.birthMonth = String(parseInt(parts[1], 10));
+        formData.birthDay = String(parseInt(parts[2], 10));
+      }
+    }
+    // Ensure age is auto-computed if missing or empty before validation
+    if (!formData.age || formData.age.toString().trim() === '') {
+      let m = parseInt(formData.birthMonth, 10);
+      let d = parseInt(formData.birthDay, 10);
+      let yStr = String(formData.birthYear || '').trim();
+      let y = parseInt(yStr, 10);
+      if (yStr.length === 2 && y >= 0) {
+        y = y <= 30 ? 2000 + y : 1900 + y;
+        formData.birthYear = String(y);
+      }
+      if (m && d && y && m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900 && y <= new Date().getFullYear()) {
+        const birth = new Date(y, m - 1, d);
+        if (!isNaN(birth.getTime())) {
+          const today = new Date();
+          let calcAge = today.getFullYear() - birth.getFullYear();
+          const mDiff = today.getMonth() - birth.getMonth();
+          if (mDiff < 0 || (mDiff === 0 && today.getDate() < birth.getDate())) {
+            calcAge--;
+          }
+          if (calcAge >= 0 && calcAge <= 120) {
+            formData.age = calcAge.toString();
+          }
+        }
+      }
+    }
+
     // Comprehensive frontend validation
     const requiredFields = [
       'studentId', 'lastName', 'firstName', 'email', 'contactNumber',
@@ -737,7 +830,7 @@ function StudentManagement() {
         return;
       }
     }
-    if (!formData.registrationPhoto && !formData.photo) {
+    if (!formData.id_photo_2x2 && !formData.photo) {
       showToast('Official 2x2 ID Photo (White Background, White Shirt) is required.', 'warning');
       return;
     }
@@ -802,12 +895,13 @@ function StudentManagement() {
       isVoter: formData.registeredVoter || 'No',
       emergencyName: cleanEmergencyContact,
       emergencyContact: cleanEmergencyContact,
+      enrollment_type: formData.enrollment_type || 'Regular',
     };
 
     setConfirmDialog({
-      confirmText: 'Confirm Track',
+      confirmText: 'Confirm Component',
       isDelete: false,
-      message: `Confirm NSTP Track Selection:\n\nYou selected "${studentPayload.department}" for student "${cleanFirstName} ${cleanLastName}".\n\nAre you sure you want to enroll this student under ${studentPayload.department}?`,
+      message: `Confirm NSTP Component Selection:\n\nYou selected "${studentPayload.department}" for student "${cleanFirstName} ${cleanLastName}".\n\nAre you sure you want to enroll this student under ${studentPayload.department}?`,
       onConfirm: async () => {
         setIsAddingStudent(true);
         try {
@@ -845,11 +939,41 @@ function StudentManagement() {
     return found || viewStudent;
   }, [viewStudent, sourceStudents]);
 
-  // Filter students based on search (across ALL student fields!), department, and course
+  // Counts for tabs
+  const activeCount = useMemo(() => {
+    return (sourceStudents || []).filter(s => s && s.status !== 'Dropped').length;
+  }, [sourceStudents]);
+
+  const droppedCount = useMemo(() => {
+    return (sourceStudents || []).filter(s => s && s.status === 'Dropped').length;
+  }, [sourceStudents]);
+
+  const officialDropCount = useMemo(() => {
+    return (sourceStudents || []).filter(s => s && s.status === 'Dropped' && !String(s.drop_type || '').toLowerCase().includes('unofficial')).length;
+  }, [sourceStudents]);
+
+  const unofficialDropCount = useMemo(() => {
+    return (sourceStudents || []).filter(s => s && s.status === 'Dropped' && String(s.drop_type || '').toLowerCase().includes('unofficial')).length;
+  }, [sourceStudents]);
+
+  // Filter students based on search (across ALL student fields!), department, course, and active vs dropped
   const filteredStudents = useMemo(() => {
     const query = searchTerm.trim().toLowerCase();
     return sourceStudents.filter(student => {
       if (!student) return false;
+
+      // Active Enrollees vs Dropped Registry filtering
+      const isDropped = student.status === 'Dropped';
+      if (studentViewTab === 'active' && isDropped) return false;
+      if (studentViewTab === 'dropped' && !isDropped) return false;
+
+      // In dropped view, filter by Official Drop vs Unofficial Drop
+      if (studentViewTab === 'dropped' && dropFilterType !== 'All') {
+        const dType = String(student.drop_type || '').toLowerCase();
+        const isUnofficial = dType.includes('unofficial');
+        if (dropFilterType === 'Official Drop' && isUnofficial) return false;
+        if (dropFilterType === 'Unofficial Drop' && !isUnofficial) return false;
+      }
 
       // Comprehensive search across ALL student info fields (email, bloodtype, section, name, address, phone, etc.)
       const matchesSearch = !query || Object.entries(student).some(([_key, val]) => {
@@ -881,18 +1005,30 @@ function StudentManagement() {
       // NSTP Section filter
       const matchesNstpSec = filterNstpSection === 'All' || (student.nstp_section && student.nstp_section.trim() === filterNstpSection);
 
+      // Enrollment Type filter (Regular vs Cross Enrollment)
+      const matchesEnrollmentType = filterEnrollmentType === 'All' || (() => {
+        const studentType = String(student.enrollment_type || student.enrollmentType || 'Regular').toLowerCase();
+        if (filterEnrollmentType === 'Regular') {
+          return !studentType.includes('cross');
+        }
+        if (filterEnrollmentType === 'Cross Enrollment') {
+          return studentType.includes('cross');
+        }
+        return true;
+      })();
+
       // Instructors only see their department students and their assigned section
       if (!isAdmin && user?.department) {
         const matchesSection = matchesAssignedSection(
           student.nstp_section || student.section || '',
           user?.assigned_section
         );
-        return matchesSearch && student.department === user.department && matchesSection && matchesCourse && matchesNstpSec;
+        return matchesSearch && student.department === user.department && matchesSection && matchesCourse && matchesNstpSec && matchesEnrollmentType;
       }
 
-      return matchesSearch && matchesDept && matchesCourse && matchesNstpSec;
+      return matchesSearch && matchesDept && matchesCourse && matchesNstpSec && matchesEnrollmentType;
     });
-  }, [sourceStudents, searchTerm, filterDept, filterCourse, filterNstpSection, isAdmin, user?.department, user?.assigned_section]);
+  }, [sourceStudents, searchTerm, filterDept, filterCourse, filterNstpSection, filterEnrollmentType, studentViewTab, dropFilterType, isAdmin, user?.department, user?.assigned_section]);
 
   const sortedStudents = useMemo(() => {
     return [...filteredStudents].sort((a, b) => {
@@ -916,7 +1052,7 @@ function StudentManagement() {
   // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, filterDept, filterCourse, filterNstpSection]);
+  }, [searchTerm, filterDept, filterCourse, filterNstpSection, filterEnrollmentType]);
 
   useEffect(() => {
     if (filterDept !== 'All' && ['ROTC', 'CWTS', 'LTS'].includes(filterDept.toUpperCase())) {
@@ -931,6 +1067,39 @@ function StudentManagement() {
   }, [filterDept, batchNstpSection, filterNstpSection]);
 
   const handleEditStudent = async () => {
+    if (formData.birthDate && (!formData.birthMonth || !formData.birthDay || !formData.birthYear || !formData.age)) {
+      const parts = String(formData.birthDate).split('-');
+      if (parts.length === 3) {
+        formData.birthYear = parts[0];
+        formData.birthMonth = String(parseInt(parts[1], 10));
+        formData.birthDay = String(parseInt(parts[2], 10));
+      }
+    }
+    // Ensure age is auto-computed if missing or empty
+    if (!formData.age || formData.age.toString().trim() === '') {
+      let m = parseInt(formData.birthMonth, 10);
+      let d = parseInt(formData.birthDay, 10);
+      let yStr = String(formData.birthYear || '').trim();
+      let y = parseInt(yStr, 10);
+      if (yStr.length === 2 && y >= 0) {
+        y = y <= 30 ? 2000 + y : 1900 + y;
+        formData.birthYear = String(y);
+      }
+      if (m && d && y && m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900 && y <= new Date().getFullYear()) {
+        const birth = new Date(y, m - 1, d);
+        if (!isNaN(birth.getTime())) {
+          const today = new Date();
+          let calcAge = today.getFullYear() - birth.getFullYear();
+          const mDiff = today.getMonth() - birth.getMonth();
+          if (mDiff < 0 || (mDiff === 0 && today.getDate() < birth.getDate())) {
+            calcAge--;
+          }
+          if (calcAge >= 0 && calcAge <= 120) {
+            formData.age = calcAge.toString();
+          }
+        }
+      }
+    }
     if (formData.nstp_section && formData.department) {
       const allowed = getAvailableSectionsForDept(formData.department);
       if (!allowed.includes(formData.nstp_section)) {
@@ -1055,6 +1224,72 @@ function StudentManagement() {
     });
   };
 
+  const handleDropOutStudent = (student) => {
+    if (!isAdmin && user?.role !== 'instructor') return;
+    if (!student) return;
+    setDropModalStudent(student);
+    setDropModalType('Official Drop');
+    setDropModalReason('');
+  };
+
+  const handleConfirmDropStudent = async () => {
+    if (!dropModalStudent) return;
+    setIsSubmittingDrop(true);
+    try {
+      const studentName = dropModalStudent.name || `${dropModalStudent.lastName || ''}, ${dropModalStudent.firstName || ''}`.trim() || 'Student';
+      if (dropStudent) {
+        await dropStudent(dropModalStudent.id, {
+          drop_type: dropModalType,
+          drop_reason: dropModalReason
+        });
+      } else {
+        await studentsAPI.drop(dropModalStudent.id, {
+          drop_type: dropModalType,
+          drop_reason: dropModalReason
+        });
+        if (refreshData) await refreshData();
+      }
+      if (showToast) {
+        showToast(`${studentName} was marked as ${dropModalType} and moved to Dropped Students Registry.`, 'success', 'Student Dropped');
+      }
+      setDropModalStudent(null);
+    } catch (err) {
+      if (showToast) {
+        showToast(err.message || 'Failed to drop student.', 'error');
+      }
+    } finally {
+      setIsSubmittingDrop(false);
+    }
+  };
+
+  const handleRestoreDroppedStudent = (student) => {
+    if (!isAdmin && user?.role !== 'instructor') return;
+    if (!student) return;
+    const studentName = student.name || `${student.lastName || ''}, ${student.firstName || ''}`.trim() || 'Student';
+    setConfirmDialog({
+      confirmText: 'Yes, Restore to Active',
+      isDelete: false,
+      message: `Are you sure you want to restore ${studentName} back to ACTIVE ENROLLEES?\n\nThey will be re-added to active student lists, component counts, and attendance rosters.`,
+      onConfirm: async () => {
+        try {
+          if (restoreStudent) {
+            await restoreStudent(student.id);
+          } else {
+            await studentsAPI.restoreDrop(student.id);
+            if (refreshData) await refreshData();
+          }
+          if (showToast) {
+            showToast(`${studentName} has been restored to Active Enrollees.`, 'success', 'Student Restored');
+          }
+        } catch (err) {
+          if (showToast) {
+            showToast(err.message || 'Failed to restore student.', 'error');
+          }
+        }
+      }
+    });
+  };
+
   const openEditModal = (student) => {
     if (!isAdmin) return;
     if (!student) return;
@@ -1143,6 +1378,7 @@ function StudentManagement() {
       name: toTitleCase(student.name || ''),
       email: String(student.email || '').toLowerCase(),
       department: String(student.department || 'CWTS'),
+      enrollment_type: String(student.enrollment_type || student.enrollmentType || 'Regular'),
       year: String(student.year || student.yearLevel || '1st Year'),
       yearLevel: String(student.yearLevel || student.year || '1st Year'),
       program: String(student.program || ''),
@@ -1153,6 +1389,7 @@ function StudentManagement() {
       birthMonth: birthMonth,
       birthDay: birthDay,
       birthYear: birthYear,
+      birthDate: student.birthDate || (birthYear && birthMonth && birthDay ? `${birthYear}-${String(birthMonth).padStart(2, '0')}-${String(birthDay).padStart(2, '0')}` : ''),
       age: calcAge,
       civilStatus: String(student.civilStatus || ''),
       registeredVoter: String(student.registeredVoter || student.isVoter || ''),
@@ -1170,8 +1407,16 @@ function StudentManagement() {
       emergencyNumber: emerNo.slice(0, 11),
       id_photo_2x2: String(student.id_photo_2x2 || student.idPhoto2x2 || student.photo || student.profilePicture || ''),
       photo: String(student.photo || student.id_photo_2x2 || student.idPhoto2x2 || ''),
-      registrationPhoto: String(student.registrationPhoto || student.registration_photo || student.reg_form || student.cor || student.coe || student.photoUrl || ''),
-      registration_photo: String(student.registration_photo || student.registrationPhoto || student.reg_form || student.cor || student.coe || student.photoUrl || '')
+      registrationPhoto: String(
+        (student.registrationPhoto || student.registration_photo || student.reg_form || student.cor || student.coe || '') === (student.id_photo_2x2 || student.photo)
+          ? ''
+          : (student.registrationPhoto || student.registration_photo || student.reg_form || student.cor || student.coe || '')
+      ),
+      registration_photo: String(
+        (student.registration_photo || student.registrationPhoto || student.reg_form || student.cor || student.coe || '') === (student.id_photo_2x2 || student.photo)
+          ? ''
+          : (student.registration_photo || student.registrationPhoto || student.reg_form || student.cor || student.coe || '')
+      )
     });
     setHeightInput(String(student.height || ''));
     setWeightInput(String(student.weight || ''));
@@ -1247,13 +1492,13 @@ function StudentManagement() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
-    confirmDialog, showCameraModal, showViewModal, showAddModal, showEditModal, 
+    confirmDialog, showCameraModal, showViewModal, showAddModal, showEditModal,
     showExportModal, showBatchIdModal, showAttendanceMatrix,
     showFormAPreview, showFormBPreview, showFormAModal, showFormBModal
   ]);
 
   const getDepartmentColor = (dept) => {
-    switch(dept) {
+    switch (dept) {
       case 'ROTC': return 'bg-red-100 text-red-700';
       case 'LTS': return 'bg-purple-100 text-purple-700';
       default: return 'bg-green-100 text-green-700';
@@ -1358,9 +1603,8 @@ function StudentManagement() {
                     onClick={() => setShowFormAModal(true)}
                     disabled={isDownloadingFormA}
                     title="Export OSDS-NSTP Form A"
-                    className="flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl text-emerald-950 bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-400 hover:from-amber-500 font-black shadow-2xs text-[11px] sm:text-xs cursor-pointer disabled:opacity-50 transition-all active:scale-95 border border-amber-500/50"
+                    className="flex items-center justify-center px-3.5 py-1.5 rounded-xl text-emerald-950 bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-400 hover:from-amber-500 font-black shadow-2xs text-[11px] sm:text-xs cursor-pointer disabled:opacity-50 transition-all active:scale-95 border border-amber-500/50"
                   >
-                    <Award className="w-3.5 h-3.5 text-emerald-950" />
                     <span>Form A</span>
                   </button>
 
@@ -1369,9 +1613,8 @@ function StudentManagement() {
                     onClick={() => setShowFormBModal(true)}
                     disabled={isDownloadingFormB}
                     title="Export CHED Form B"
-                    className="flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl text-emerald-950 bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-400 hover:from-amber-500 font-black shadow-2xs text-[11px] sm:text-xs cursor-pointer disabled:opacity-50 transition-all active:scale-95 border border-amber-500/50"
+                    className="flex items-center justify-center px-3.5 py-1.5 rounded-xl text-emerald-950 bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-400 hover:from-amber-500 font-black shadow-2xs text-[11px] sm:text-xs cursor-pointer disabled:opacity-50 transition-all active:scale-95 border border-amber-500/50"
                   >
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-950" />
                     <span>Form B</span>
                   </button>
                 </>
@@ -1388,11 +1631,10 @@ function StudentManagement() {
                     });
                   }}
                   title="Toggle Sectioning Mode: Check students individually or select all to assign NSTP sections"
-                  className={`flex items-center space-x-1 sm:space-x-1.5 px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-lg sm:rounded-2xl transition-all duration-200 justify-center font-bold shadow-xs hover:shadow-md active:scale-95 text-[10.5px] sm:text-xs cursor-pointer whitespace-nowrap border ${
-                    isSectioningMode
-                      ? 'bg-gradient-to-r from-emerald-600 via-teal-600 to-green-600 text-white border-emerald-300 ring-2 ring-emerald-400/60 shadow-md animate-pulse'
-                      : 'bg-gradient-to-r from-teal-900 via-emerald-900 to-teal-950 text-emerald-100 hover:text-white hover:from-teal-800 hover:to-emerald-800 border-emerald-700/60'
-                  }`}
+                  className={`flex items-center space-x-1 sm:space-x-1.5 px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-lg sm:rounded-2xl transition-all duration-200 justify-center font-bold shadow-xs hover:shadow-md active:scale-95 text-[10.5px] sm:text-xs cursor-pointer whitespace-nowrap border ${isSectioningMode
+                    ? 'bg-gradient-to-r from-emerald-600 via-teal-600 to-green-600 text-white border-emerald-300 ring-2 ring-emerald-400/60 shadow-md animate-pulse'
+                    : 'bg-gradient-to-r from-teal-900 via-emerald-900 to-teal-950 text-emerald-100 hover:text-white hover:from-teal-800 hover:to-emerald-800 border-emerald-700/60'
+                    }`}
                 >
                   <Layers className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${isSectioningMode ? 'text-amber-300' : 'text-emerald-300'}`} />
                   <span className="hidden sm:inline">{isSectioningMode ? 'Done Sectioning' : 'Separate Student Section'}</span>
@@ -1444,6 +1686,100 @@ function StudentManagement() {
           </div>
         </div>
 
+        {/* Active Enrollees vs Dropped Registry Tab Switcher */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 mb-3 sm:mb-4">
+          <div className="flex items-center bg-white/90 backdrop-blur-md p-1 sm:p-1.5 rounded-2xl border border-emerald-100/90 shadow-xs">
+            <button
+              type="button"
+              onClick={() => { setStudentViewTab('active'); setCurrentPage(1); }}
+              className={`flex-1 sm:flex-initial px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 ${studentViewTab === 'active'
+                ? 'bg-emerald-800 text-white shadow-sm'
+                : 'text-gray-600 hover:text-emerald-900 hover:bg-emerald-50/50'
+                }`}
+            >
+              <Users className="w-4 h-4" />
+              <span>Active Enrollees</span>
+              <span className={`px-2 py-0.5 rounded-full text-[10.5px] sm:text-xs font-black ${studentViewTab === 'active' ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-800'
+                }`}>
+                {activeCount}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setStudentViewTab('dropped'); setCurrentPage(1); }}
+              className={`flex-1 sm:flex-initial px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 ${studentViewTab === 'dropped'
+                ? 'bg-amber-600 text-white shadow-sm'
+                : 'text-gray-600 hover:text-amber-900 hover:bg-amber-50/50'
+                }`}
+            >
+              <UserX className="w-4 h-4" />
+              <span>Dropped Students Registry</span>
+              <span className={`px-2 py-0.5 rounded-full text-[10.5px] sm:text-xs font-black ${studentViewTab === 'dropped' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+                }`}>
+                {droppedCount}
+              </span>
+            </button>
+          </div>
+
+          {studentViewTab === 'dropped' && (
+            <div className="flex items-center gap-1 sm:gap-1.5 bg-amber-50/90 border border-amber-200/90 p-1 sm:p-1.5 rounded-2xl px-2.5 sm:px-3 text-xs overflow-x-auto">
+              <span className="font-black text-amber-950 text-xs flex items-center gap-1 shrink-0">
+                <Filter className="w-3.5 h-3.5 text-amber-700" /> Filter:
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                {[
+                  { id: 'All', label: 'All Dropped', count: droppedCount },
+                  { id: 'Official Drop', label: 'Official Drop', count: officialDropCount },
+                  { id: 'Unofficial Drop', label: 'Unofficial Drop', count: unofficialDropCount }
+                ].map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => { setDropFilterType(tab.id); setCurrentPage(1); }}
+                    className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${dropFilterType === tab.id
+                      ? 'bg-amber-600 text-white shadow-2xs font-black'
+                      : 'bg-white/80 text-amber-900 hover:bg-amber-100'
+                      }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span className="text-[10px] font-extrabold opacity-80">({tab.count})</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Dropped Registry Overview Header Banner */}
+        {studentViewTab === 'dropped' && (
+          <div className="bg-gradient-to-r from-amber-950 via-amber-900 to-yellow-950 text-white p-3.5 sm:p-4 rounded-2xl sm:rounded-3xl shadow-md border border-amber-500/40 mb-4 sm:mb-6 animate-fade-in">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-amber-400/20 text-amber-300 border border-amber-400/40 flex items-center justify-center shrink-0">
+                  <UserX className="w-5 h-5 text-amber-300" />
+                </div>
+                <div>
+                  <h4 className="text-sm sm:text-base font-black text-white leading-tight">
+                    Dropped Students Registry (Official &amp; Unofficial Drops)
+                  </h4>
+                  <p className="text-xs text-amber-200/90 font-medium mt-0.5">
+                    Students here are automatically excluded from active metrics, counters, and attendance rosters. You can view records or restore them anytime.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 text-xs font-bold shrink-0">
+                <span className="bg-amber-500/30 text-amber-200 px-3 py-1 rounded-xl border border-amber-400/30">
+                  {officialDropCount} Official
+                </span>
+                <span className="bg-rose-500/30 text-rose-200 px-3 py-1 rounded-xl border border-rose-400/30">
+                  {unofficialDropCount} Unofficial
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Mobile-Responsive Filters */}
         <div className="bg-white/90 backdrop-blur-md p-2.5 sm:p-5 rounded-2xl sm:rounded-3xl shadow-xl shadow-emerald-950/5 border border-emerald-100/80 mb-4 sm:mb-6">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3">
@@ -1462,7 +1798,7 @@ function StudentManagement() {
                 />
               </div>
             </div>
-            <div className={`grid ${isAdmin ? 'grid-cols-3' : 'grid-cols-2'} sm:flex sm:flex-nowrap items-center gap-1.5 sm:gap-2.5 w-full sm:w-auto`}>
+            <div className={`grid ${isAdmin ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'} sm:flex sm:flex-nowrap items-center gap-1.5 sm:gap-2.5 w-full sm:w-auto`}>
               {isAdmin && (
                 <select
                   id="filter-dept"
@@ -1471,7 +1807,7 @@ function StudentManagement() {
                   onChange={(e) => setFilterDept(e.target.value)}
                   className="w-full sm:w-auto sm:min-w-[130px] px-3 pr-8 py-2 text-xs border border-emerald-100/80 rounded-xl sm:rounded-2xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-bold bg-white text-emerald-950 cursor-pointer shadow-2xs"
                 >
-                  <option value="All">All Depts</option>
+                  <option value="All">All Components</option>
                   <option value="CWTS">CWTS</option>
                   <option value="LTS">LTS</option>
                   <option value="ROTC">ROTC</option>
@@ -1528,6 +1864,18 @@ function StudentManagement() {
                 {filterCourse !== 'All' && !['BSIT', 'BSCS', 'BSFAS', 'BSBA', 'BSED', 'BEED', 'BEED Science', 'BSHM'].includes(filterCourse) && (
                   <option value={filterCourse}>{filterCourse}</option>
                 )}
+              </select>
+              <select
+                id="filter-enrollment-type"
+                name="filterEnrollmentType"
+                value={filterEnrollmentType}
+                onChange={(e) => setFilterEnrollmentType(e.target.value)}
+                className="w-full sm:w-auto sm:min-w-[140px] px-3 pr-8 py-2 text-xs border border-emerald-100/80 rounded-xl sm:rounded-2xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-bold bg-white text-emerald-950 cursor-pointer shadow-2xs"
+                title="Filter by Enrollment Classification (Regular vs Cross-Enrollees)"
+              >
+                <option value="All">All Classifications</option>
+                <option value="Regular">Regular</option>
+                <option value="Cross Enrollment">Cross Enrolled</option>
               </select>
             </div>
           </div>
@@ -1589,23 +1937,23 @@ function StudentManagement() {
                       <option key={sec} value={sec}>{sec}</option>
                     ))
                   ) : (
-                  <>
-                    <optgroup label="CWTS">
-                      {getAvailableSectionsForDept('CWTS').map(s => (
-                        <option key={s} value={s}>{s}</option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="LTS">
-                      {getAvailableSectionsForDept('LTS').map(s => (
-                        <option key={s} value={s}>{s}</option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="ROTC">
-                      {getAvailableSectionsForDept('ROTC').map(s => (
-                        <option key={s} value={s}>{s}</option>
-                      ))}
-                    </optgroup>
-                  </>
+                    <>
+                      <optgroup label="CWTS">
+                        {getAvailableSectionsForDept('CWTS').map(s => (
+                          <option key={s} value={s}>{s}</option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="LTS">
+                        {getAvailableSectionsForDept('LTS').map(s => (
+                          <option key={s} value={s}>{s}</option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="ROTC">
+                        {getAvailableSectionsForDept('ROTC').map(s => (
+                          <option key={s} value={s}>{s}</option>
+                        ))}
+                      </optgroup>
+                    </>
                   )}
                 </select>
               </div>
@@ -1648,6 +1996,74 @@ function StudentManagement() {
               const sKey = student.id || student.studentId || `student-m-${index}`;
               const isSelected = selectedStudentIds.has(student.id) || selectedStudentIds.has(student.studentId) || selectedStudentIds.has(sKey) || (student.id && selectedStudentIds.has(String(student.id))) || (student.studentId && selectedStudentIds.has(String(student.studentId)));
               const showCheck = isAdmin && (isSectioningMode || selectedStudentIds.size > 0);
+
+              if (studentViewTab === 'dropped') {
+                const isUnofficial = String(student.drop_type || '').toLowerCase().includes('unofficial');
+                const dropDateStr = student.dropped_at ? new Date(student.dropped_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recorded';
+                return (
+                  <div
+                    key={sKey}
+                    className="p-3.5 hover:bg-amber-50/40 transition-colors border-b border-gray-100"
+                  >
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-black text-gray-900 truncate">{toTitleCase(student.name)}</p>
+                        <p className="text-[11px] text-gray-500 font-mono mt-0.5">
+                          {student.studentId} • <span className="font-bold text-gray-700">{student.program || 'No Program'}</span> | <span className="font-black text-emerald-800">{student.nstp_section || student.section || '-'}</span>
+                        </p>
+                      </div>
+                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black border shrink-0 ${isUnofficial
+                        ? 'bg-rose-100 text-rose-950 border-rose-300'
+                        : 'bg-amber-100 text-amber-950 border-amber-300'
+                        }`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${isUnofficial ? 'bg-rose-600' : 'bg-amber-600'}`}></span>
+                        {isUnofficial ? 'Unofficial Drop' : 'Official Drop'}
+                      </span>
+                    </div>
+
+                    <div className="bg-gray-50/80 rounded-xl p-2 text-[11px] mb-2 text-gray-600">
+                      <div className="flex items-center justify-between text-[10px] text-gray-500 mb-1">
+                        <span>Dropped: <strong className="text-gray-700">{dropDateStr}</strong></span>
+                        <span>By: <strong className="text-gray-700">{student.dropped_by || 'Admin'}</strong></span>
+                      </div>
+                      <p className="italic text-gray-700 line-clamp-2">
+                        {student.drop_reason || 'No drop notes recorded'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1 border-t border-gray-100 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => handleViewStudent(student)}
+                        className="text-blue-600 hover:text-blue-800 font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" /> View Record
+                      </button>
+
+                      {isAdmin && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleRestoreDroppedStudent(student)}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-300 font-black text-[11px] flex items-center gap-1 hover:bg-emerald-600 hover:text-white cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" /> Restore
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteStudent(student.id)}
+                            className="p-1 rounded-lg bg-rose-50 text-rose-600 border border-rose-200 cursor-pointer"
+                            title="Delete Permanently"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
               return (
                 <div
                   key={sKey}
@@ -1701,11 +2117,10 @@ function StudentManagement() {
                         const isPassed = remarks === 'Passed' || Number(finalGrade) <= 3.0;
                         const isFailed = remarks === 'Failed' || Number(finalGrade) >= 4.0;
                         return (
-                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${
-                            isPassed ? 'bg-emerald-100 text-emerald-950 border-emerald-300' :
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${isPassed ? 'bg-emerald-100 text-emerald-950 border-emerald-300' :
                             isFailed ? 'bg-rose-100 text-rose-950 border-rose-300' :
-                            'bg-amber-100 text-amber-950 border-amber-300'
-                          }`}>
+                              'bg-amber-100 text-amber-950 border-amber-300'
+                            }`}>
                             Grade: {finalGrade} ({remarks})
                           </span>
                         );
@@ -1717,13 +2132,12 @@ function StudentManagement() {
                           type="button"
                           onClick={() => handleSendDigitalId(student)}
                           disabled={isPastBatchOrStudent(student) || sendingIdFor === (student.id || student.studentId)}
-                          className={`p-1.5 px-2 rounded-lg border font-bold text-[10.5px] flex items-center gap-1 transition-all ${
-                            isPastBatchOrStudent(student)
-                              ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed opacity-60'
-                              : sendingIdFor === (student.id || student.studentId)
+                          className={`p-1.5 px-2 rounded-lg border font-bold text-[10.5px] flex items-center gap-1 transition-all ${isPastBatchOrStudent(student)
+                            ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed opacity-60'
+                            : sendingIdFor === (student.id || student.studentId)
                               ? 'bg-amber-100 text-amber-900 border-amber-300 animate-pulse'
                               : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-700 hover:text-white'
-                          }`}
+                            }`}
                           title={isPastBatchOrStudent(student) ? 'Cannot send Digital ID to past or archived students' : `Send / Resend Digital ID to ${student.email || student.name}`}
                         >
                           <CreditCard className="w-3 h-3" />
@@ -1735,9 +2149,18 @@ function StudentManagement() {
                               type="button"
                               onClick={() => openEditModal(student)}
                               className="p-1.5 rounded-lg bg-blue-50 text-blue-600 border border-blue-200"
-                              title="Edit"
+                              title="Edit Student"
                             >
                               <Edit className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDropOutStudent(student)}
+                              className="px-2 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100 flex items-center gap-1 font-black text-[10px]"
+                              title="Drop Out Student (Deletes & removes from active count)"
+                            >
+                              <UserX className="w-3.5 h-3.5 text-amber-700" />
+                              <span>Drop</span>
                             </button>
                             <button
                               type="button"
@@ -1758,72 +2181,186 @@ function StudentManagement() {
           </div>
 
           {/* Desktop Table View */}
-          <div className="hidden sm:block overflow-x-auto">
+          <div className="hidden sm:block w-full">
             <table className="w-full">
               <thead className="bg-gray-50">
-                <tr>
-                  {isAdmin && (isSectioningMode || selectedStudentIds.size > 0) && (
-                    <th className="px-4 py-3 text-center w-12 bg-emerald-100/70 border-r border-emerald-200">
-                      <div
-                        className="cursor-pointer inline-flex flex-col items-center justify-center gap-0.5"
-                        onClick={handleSelectAllVisible}
-                        title="Select All (Click to select all students on page)"
-                      >
-                        {selectedStudentIds.size > 0 && selectedStudentIds.size === currentStudents.length ? (
-                          <CheckSquare className="w-5 h-5 text-emerald-700" />
-                        ) : (
-                          <Square className="w-5 h-5 text-gray-400 hover:text-emerald-600" />
-                        )}
-                        <span className="text-[9px] font-black uppercase text-emerald-900 leading-none">All</span>
+                {studentViewTab === 'dropped' ? (
+                  <tr>
+                    <th className="px-3.5 py-3 text-left text-xs font-black text-amber-950 uppercase tracking-wider">
+                      Student Info
+                    </th>
+                    <th className="px-3 py-3 text-left text-xs font-black text-amber-950 uppercase tracking-wider">
+                      Component &amp; Program
+                    </th>
+                    <th className="px-3 py-3 text-left text-xs font-black text-amber-950 uppercase tracking-wider">
+                      Drop Classification
+                    </th>
+                    <th className="px-3 py-3 text-left text-xs font-black text-amber-950 uppercase tracking-wider">
+                      Dropped Date &amp; By
+                    </th>
+                    <th className="px-3 py-3 text-left text-xs font-black text-amber-950 uppercase tracking-wider">
+                      Reason / Notes
+                    </th>
+                    {isAdmin && (
+                      <th className="px-3 py-3 text-center text-xs font-black text-amber-950 uppercase tracking-wider">
+                        Action
+                      </th>
+                    )}
+                  </tr>
+                ) : (
+                  <tr>
+                    {isAdmin && (isSectioningMode || selectedStudentIds.size > 0) && (
+                      <th className="px-3 py-2.5 text-center w-10 bg-emerald-100/70 border-r border-emerald-200">
+                        <div
+                          className="cursor-pointer inline-flex flex-col items-center justify-center gap-0.5"
+                          onClick={handleSelectAllVisible}
+                          title="Select All (Click to select all students on page)"
+                        >
+                          {selectedStudentIds.size > 0 && selectedStudentIds.size === currentStudents.length ? (
+                            <CheckSquare className="w-4 h-4 text-emerald-700" />
+                          ) : (
+                            <Square className="w-4 h-4 text-gray-400 hover:text-emerald-600" />
+                          )}
+                          <span className="text-[8px] font-black uppercase text-emerald-900 leading-none">All</span>
+                        </div>
+                      </th>
+                    )}
+                    <th className="px-3 py-2.5 text-left text-xs uppercase tracking-wider select-none font-semibold text-gray-500">
+                      <div className="flex items-center gap-1.5">
+                        <span>Student ID</span>
                       </div>
                     </th>
-                  )}
-                  <th className="px-6 py-3 text-left text-xs uppercase tracking-wider select-none font-semibold text-gray-500">
-                    <div className="flex items-center gap-1.5">
-                      <span>Student ID</span>
-                    </div>
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs uppercase tracking-wider select-none font-semibold text-gray-500">
-                    <div className="flex items-center gap-1.5">
-                      <span>Name with Email</span>
-                    </div>
-                  </th>
-                  <th className="px-4 py-3 text-left text-xs uppercase tracking-wider select-none font-semibold text-gray-500" title="Original School / Class Section from Enrollment">
-                    <div className="flex items-center gap-1.5">
-                      <span>School Sec</span>
-                    </div>
-                  </th>
-                  <th className="px-4 py-3 text-left text-xs uppercase tracking-wider font-extrabold text-emerald-800 bg-emerald-50/50" title="NSTP Section Assigned by Admin">
-                    <div className="flex items-center gap-1.5">
-                      <span>NSTP Sec</span>
-                    </div>
-                  </th>
-                  <th className="px-4 py-3 text-left text-xs uppercase tracking-wider select-none font-semibold text-gray-500">
-                    <div className="flex items-center gap-1.5">
-                      <span>Year</span>
-                    </div>
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs uppercase tracking-wider select-none font-semibold text-gray-500">
-                    <div className="flex items-center gap-1.5">
-                      <span>Program</span>
-                    </div>
-                  </th>
-                  <th className="px-4 py-3 text-center text-xs uppercase tracking-wider select-none font-semibold text-gray-500">
-                    <div className="flex items-center justify-center gap-1.5">
-                      <span>NSTP Grade</span>
-                    </div>
-                  </th>
-                  {isAdmin && <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Action</th>}
-                </tr>
+                    <th className="px-3 py-2.5 text-left text-xs uppercase tracking-wider select-none font-semibold text-gray-500">
+                      <div className="flex items-center gap-1.5">
+                        <span>Name with Email</span>
+                      </div>
+                    </th>
+                    <th className="px-2.5 py-2.5 text-left text-xs uppercase tracking-wider select-none font-semibold text-gray-500" title="Original School / Class Section from Enrollment">
+                      <div className="flex items-center gap-1.5">
+                        <span>School Sec</span>
+                      </div>
+                    </th>
+                    <th className="px-2.5 py-2.5 text-left text-xs uppercase tracking-wider font-extrabold text-emerald-800 bg-emerald-50/50" title="NSTP Section Assigned by Admin">
+                      <div className="flex items-center gap-1.5">
+                        <span>NSTP Sec</span>
+                      </div>
+                    </th>
+                    <th className="px-2 py-2.5 text-left text-xs uppercase tracking-wider select-none font-semibold text-gray-500">
+                      <div className="flex items-center gap-1.5">
+                        <span>Year</span>
+                      </div>
+                    </th>
+                    <th className="px-2.5 py-2.5 text-left text-xs uppercase tracking-wider select-none font-semibold text-gray-500">
+                      <div className="flex items-center gap-1.5">
+                        <span>Program</span>
+                      </div>
+                    </th>
+                    <th className="px-2 py-2.5 text-center text-xs uppercase tracking-wider select-none font-semibold text-gray-500">
+                      <div className="flex items-center justify-center gap-1.5">
+                        <span>NSTP Grade</span>
+                      </div>
+                    </th>
+                    {isAdmin && <th className="px-3 py-2.5 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Action</th>}
+                  </tr>
+                )}
               </thead>
               <tbody className="divide-y divide-gray-200">
                 {currentStudents.map((student, index) => {
                   const sKey = student.id || student.studentId || `student-${index}`;
                   const isSelected = selectedStudentIds.has(student.id) || selectedStudentIds.has(student.studentId) || selectedStudentIds.has(sKey) || (student.id && selectedStudentIds.has(String(student.id))) || (student.studentId && selectedStudentIds.has(String(student.studentId)));
                   const showCheck = isAdmin && (isSectioningMode || selectedStudentIds.size > 0);
+
+                  if (studentViewTab === 'dropped') {
+                    const isUnofficial = String(student.drop_type || '').toLowerCase().includes('unofficial');
+                    const dropDateStr = student.dropped_at ? new Date(student.dropped_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recorded';
+                    return (
+                      <tr
+                        key={sKey}
+                        className="hover:bg-amber-50/40 cursor-pointer transition-colors duration-150 border-b border-gray-100"
+                        onClick={() => handleViewStudent(student)}
+                      >
+                        <td className="px-3.5 py-3 whitespace-nowrap">
+                          <div className="flex items-center">
+                            <div className="h-8 w-8 flex-shrink-0 rounded-full bg-amber-100 flex items-center justify-center font-bold text-amber-900 overflow-hidden text-xs border border-amber-300">
+                              {student.photo || student.registration_photo || student.id_photo_2x2 ? (
+                                <img src={student.photo || student.registration_photo || student.id_photo_2x2} alt="" className="h-full w-full object-cover" />
+                              ) : (
+                                <span>{(student.name || 'S').charAt(0)}</span>
+                              )}
+                            </div>
+                            <div className="ml-2.5 min-w-0">
+                              <div className="text-xs sm:text-sm font-black text-gray-900 leading-tight truncate">
+                                {toTitleCase(student.name)}
+                              </div>
+                              <div className="text-[11px] text-gray-500 font-mono mt-0.5 truncate">
+                                {student.studentId || 'No ID'}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded-full text-xs font-black ${getDepartmentColor(student.department || student.nstpComponent)}`}>
+                            {student.department || student.nstpComponent}
+                          </span>
+                          <div className="text-[11px] text-gray-600 font-bold mt-0.5 truncate">
+                            {student.program || 'No Program'} · {student.section || student.nstp_section || 'No Sec'}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black border ${isUnofficial
+                            ? 'bg-rose-100 text-rose-950 border-rose-300 shadow-2xs'
+                            : 'bg-amber-100 text-amber-950 border-amber-300 shadow-2xs'
+                            }`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${isUnofficial ? 'bg-rose-600' : 'bg-amber-600'}`}></span>
+                            {isUnofficial ? 'Unofficial Drop' : 'Official Drop'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap text-xs text-gray-700">
+                          <div className="font-bold">{dropDateStr}</div>
+                          <div className="text-[10px] text-gray-500">By: {student.dropped_by || 'Admin'}</div>
+                        </td>
+                        <td className="px-3 py-3 text-xs text-gray-600 max-w-xs truncate" title={student.drop_reason || 'No specific reason recorded'}>
+                          {student.drop_reason || <span className="text-gray-400 italic text-[11px]">No notes</span>}
+                        </td>
+                        {isAdmin && (
+                          <td className="px-3 py-3 whitespace-nowrap text-center">
+                            <div className="flex items-center justify-center space-x-1.5" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={() => handleViewStudent(student)}
+                                title="View Student Records"
+                                className="px-2.5 py-1.5 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-600 hover:text-white text-sky-900 flex items-center gap-1 font-black text-xs shadow-2xs transition-all active:scale-95 cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>View</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRestoreDroppedStudent(student)}
+                                title="Restore to Active Enrollees"
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1 font-black text-xs shadow-xs transition-all active:scale-95 cursor-pointer border border-emerald-700"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>Restore</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteStudent(student.id)}
+                                title="Permanently Delete Student Record"
+                                className="p-1.5 px-2 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 shadow-2xs transition-all active:scale-95 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  }
+
                   return (
-                    <tr 
-                      key={sKey} 
+                    <tr
+                      key={sKey}
                       className={`hover:bg-green-50 cursor-pointer transition-colors duration-150 ${isSelected ? 'bg-emerald-50/80 font-semibold' : ''}`}
                       onClick={() => {
                         if (isSectioningMode) {
@@ -1834,28 +2371,35 @@ function StudentManagement() {
                       }}
                     >
                       {showCheck && (
-                        <td 
-                          className="px-4 py-4 whitespace-nowrap text-center bg-emerald-50/40 border-r border-emerald-100"
+                        <td
+                          className="px-3 py-2.5 whitespace-nowrap text-center bg-emerald-50/40 border-r border-emerald-100"
                           onClick={(e) => { e.stopPropagation(); handleToggleSelectStudent(student.id || student.studentId); }}
                         >
                           <div className="inline-flex items-center justify-center cursor-pointer p-1 rounded hover:bg-emerald-100/80 transition-colors">
                             {isSelected ? (
-                              <CheckSquare className="w-5 h-5 text-emerald-700" />
+                              <CheckSquare className="w-4 h-4 text-emerald-700" />
                             ) : (
-                              <Square className="w-5 h-5 text-gray-400 hover:text-gray-600" />
+                              <Square className="w-4 h-4 text-gray-400 hover:text-gray-600" />
                             )}
                           </div>
                         </td>
                       )}
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{student.studentId}</td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div>
-                          <p className="text-sm font-medium text-gray-900">{toTitleCase(student.name)}</p>
-                          <p className="text-xs text-gray-500">{student.email}</p>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-xs sm:text-sm font-mono font-bold text-gray-900">{student.studentId}</td>
+                      <td className="px-3 py-2.5 min-w-0">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs sm:text-sm font-semibold text-gray-900 truncate">{toTitleCase(student.name)}</span>
+                            {String(student.enrollment_type || student.enrollmentType || '').toLowerCase().includes('cross') && (
+                              <span className="px-1.5 py-0.2 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs shrink-0">
+                                Cross
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-gray-500 truncate">{student.email}</p>
                         </div>
                       </td>
                       {/* Original School Section */}
-                      <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-700 font-mono font-medium">
+                      <td className="px-2.5 py-2.5 whitespace-nowrap text-xs sm:text-sm text-gray-700 font-mono font-bold">
                         {(() => {
                           const sec = (student.section || '-').trim();
                           if (/^[A-Za-z]$/.test(sec) && student.year) {
@@ -1866,21 +2410,21 @@ function StudentManagement() {
                         })()}
                       </td>
                       {/* Assigned NSTP Section */}
-                      <td className="px-4 py-4 whitespace-nowrap text-sm">
-                        <span className="inline-block px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-950 font-black text-xs border border-emerald-300/70">
+                      <td className="px-2.5 py-2.5 whitespace-nowrap text-xs">
+                        <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-950 font-black text-xs border border-emerald-300/70">
                           {student.nstp_section || student.nstpSection || '-'}
                         </span>
                       </td>
-                      <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
+                      <td className="px-2 py-2.5 whitespace-nowrap text-xs text-gray-600">
                         {student.year}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className={`px-2 py-1 rounded text-xs font-medium ${getDepartmentColor(student.department)}`}>
+                      <td className="px-2.5 py-2.5 whitespace-nowrap">
+                        <span className={`px-2 py-0.5 rounded text-xs font-semibold ${getDepartmentColor(student.department)}`}>
                           {student.department}
                         </span>
                       </td>
                       {/* NSTP Final Grade Column */}
-                      <td className="px-4 py-4 whitespace-nowrap text-center">
+                      <td className="px-2 py-2.5 whitespace-nowrap text-center">
                         {(() => {
                           const { finalGrade, remarks } = getStudentGradeInfo(student);
                           if (!finalGrade || finalGrade === '-') {
@@ -1897,18 +2441,16 @@ function StudentManagement() {
 
                           return (
                             <div className="inline-flex flex-col items-center">
-                              <span className={`px-2.5 py-0.5 rounded-md font-black text-xs border shadow-2xs ${
-                                isPassed ? 'bg-emerald-100 text-emerald-950 border-emerald-300' :
+                              <span className={`px-2 py-0.5 rounded-md font-black text-[11px] border shadow-2xs ${isPassed ? 'bg-emerald-100 text-emerald-950 border-emerald-300' :
                                 isFailed ? 'bg-rose-100 text-rose-950 border-rose-300' :
-                                isInc ? 'bg-amber-100 text-amber-950 border-amber-300' :
-                                isDrp ? 'bg-purple-100 text-purple-950 border-purple-300' :
-                                'bg-gray-100 text-gray-800 border-gray-200'
-                              }`}>
+                                  isInc ? 'bg-amber-100 text-amber-950 border-amber-300' :
+                                    isDrp ? 'bg-purple-100 text-purple-950 border-purple-300' :
+                                      'bg-gray-100 text-gray-800 border-gray-200'
+                                }`}>
                                 {finalGrade}
                               </span>
-                              <span className={`text-[9.5px] font-extrabold mt-0.5 ${
-                                isPassed ? 'text-emerald-700' : isFailed ? 'text-rose-600 font-black' : isInc ? 'text-amber-700 font-black' : 'text-gray-500'
-                              }`}>
+                              <span className={`text-[9px] font-extrabold mt-0.5 ${isPassed ? 'text-emerald-700' : isFailed ? 'text-rose-600 font-black' : isInc ? 'text-amber-700 font-black' : 'text-gray-500'
+                                }`}>
                                 {remarks}
                               </span>
                             </div>
@@ -1916,39 +2458,46 @@ function StudentManagement() {
                         })()}
                       </td>
                       {isAdmin && (
-                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                          <div className="flex items-center space-x-1.5" onClick={(e) => e.stopPropagation()}>
+                        <td className="px-3 py-2.5 whitespace-nowrap text-xs text-gray-500">
+                          <div className="flex items-center space-x-1" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={() => handleSendDigitalId(student)}
                               disabled={isPastBatchOrStudent(student) || sendingIdFor === (student.id || student.studentId)}
                               title={isPastBatchOrStudent(student) ? 'Cannot send Digital ID to past or archived students' : `Send / Resend Digital ID to ${student.email || student.name}`}
-                              className={`p-1.5 px-2.5 rounded-xl border transition-all flex items-center gap-1 font-bold text-xs shadow-2xs ${
-                                isPastBatchOrStudent(student)
-                                  ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed opacity-60'
-                                  : sendingIdFor === (student.id || student.studentId)
+                              className={`p-1.5 px-2 rounded-lg border transition-all flex items-center gap-1 font-bold text-[11px] shadow-2xs ${isPastBatchOrStudent(student)
+                                ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed opacity-60'
+                                : sendingIdFor === (student.id || student.studentId)
                                   ? 'bg-amber-100 text-amber-800 border-amber-300 animate-pulse'
                                   : 'text-emerald-800 bg-emerald-50/90 border-emerald-300 hover:bg-emerald-700 hover:text-white hover:border-emerald-700 cursor-pointer active:scale-90 hover:shadow-xs'
-                              }`}
+                                }`}
                             >
-                              <CreditCard className="w-3.5 h-3.5" />
-                              <span>{sendingIdFor === (student.id || student.studentId) ? 'Sending...' : 'Send ID'}</span>
+                              <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                              <span className="hidden xl:inline">{sendingIdFor === (student.id || student.studentId) ? 'Sending...' : 'Send ID'}</span>
                             </button>
                             {!viewingArchive && (
                               <>
                                 <button type="button"
                                   onClick={() => openEditModal(student)}
                                   title="Edit Student"
-                                  className="p-1.5 rounded-xl border transition-all active:scale-90 text-blue-600 bg-blue-50/80 border-blue-200/80 hover:bg-blue-600 hover:text-white hover:border-blue-600 shadow-2xs hover:shadow-xs"
+                                  className="p-1.5 rounded-lg border transition-all active:scale-90 text-blue-600 bg-blue-50/80 border-blue-200/80 hover:bg-blue-600 hover:text-white hover:border-blue-600 shadow-2xs hover:shadow-xs cursor-pointer"
                                 >
-                                  <Edit className="w-4 h-4" />
+                                  <Edit className="w-3.5 h-3.5" />
+                                </button>
+                                <button type="button"
+                                  onClick={() => handleDropOutStudent(student)}
+                                  title="Drop Out Student (Deletes & removes from active count)"
+                                  className="p-1.5 px-2 rounded-lg border transition-all active:scale-90 text-amber-900 bg-amber-50/90 border-amber-300 hover:bg-amber-500 hover:text-white hover:border-amber-500 shadow-2xs hover:shadow-xs flex items-center gap-1 font-black text-[11px] cursor-pointer"
+                                >
+                                  <UserX className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="hidden xl:inline">Drop Out</span>
                                 </button>
                                 <button type="button"
                                   onClick={() => handleDeleteStudent(student.id)}
                                   title="Delete Student"
-                                  className="p-1.5 rounded-xl border transition-all active:scale-90 text-rose-600 bg-rose-50/80 border-rose-200/80 hover:bg-rose-600 hover:text-white hover:border-rose-600 shadow-2xs hover:shadow-xs"
+                                  className="p-1.5 rounded-lg border transition-all active:scale-90 text-rose-600 bg-rose-50/80 border-rose-200/80 hover:bg-rose-600 hover:text-white hover:border-rose-600 shadow-2xs hover:shadow-xs cursor-pointer"
                                 >
-                                  <Trash2 className="w-4 h-4" />
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </button>
                               </>
                             )}
@@ -2024,11 +2573,10 @@ function StudentManagement() {
                         <button
                           type="button"
                           onClick={() => setCurrentPage(page)}
-                          className={`w-8 h-8 rounded-xl font-black text-xs transition-all cursor-pointer ${
-                            currentPage === page
-                              ? 'bg-emerald-700 text-white shadow-md shadow-emerald-900/20'
-                              : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200'
-                          }`}
+                          className={`w-8 h-8 rounded-xl font-black text-xs transition-all cursor-pointer ${currentPage === page
+                            ? 'bg-emerald-700 text-white shadow-md shadow-emerald-900/20'
+                            : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200'
+                            }`}
                         >
                           {page}
                         </button>
@@ -2082,7 +2630,7 @@ function StudentManagement() {
                       {[
                         { key: 'All', label: 'All Departments', activeClass: 'bg-emerald-700 border-emerald-700 text-white shadow-xs' },
                         { key: 'CWTS', label: 'CWTS Component', activeClass: 'bg-emerald-600 border-emerald-600 text-white shadow-xs' },
-                        { key: 'LTS',  label: 'LTS Component',  activeClass: 'bg-purple-600 border-purple-600 text-white shadow-xs' },
+                        { key: 'LTS', label: 'LTS Component', activeClass: 'bg-purple-600 border-purple-600 text-white shadow-xs' },
                         { key: 'ROTC', label: 'ROTC Component', activeClass: 'bg-rose-600 border-rose-600 text-white shadow-xs' },
                       ].map(dept => {
                         const isSelected = exportDept === dept.key;
@@ -2091,9 +2639,8 @@ function StudentManagement() {
                             key={dept.key}
                             type="button"
                             onClick={() => setExportDept(dept.key)}
-                            className={`px-3 py-2.5 rounded-xl border-2 font-semibold text-xs transition-all duration-200 active:scale-95 flex items-center justify-between ${
-                              isSelected ? dept.activeClass : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100 hover:border-gray-300'
-                            }`}
+                            className={`px-3 py-2.5 rounded-xl border-2 font-semibold text-xs transition-all duration-200 active:scale-95 flex items-center justify-between ${isSelected ? dept.activeClass : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100 hover:border-gray-300'
+                              }`}
                           >
                             <span>{dept.label}</span>
                             {isSelected && <span className="text-xs">✓</span>}
@@ -2115,11 +2662,10 @@ function StudentManagement() {
                           key={course}
                           type="button"
                           onClick={() => setExportCourse(course)}
-                          className={`px-2 py-2 rounded-xl border-2 font-bold text-xs transition-all duration-150 active:scale-95 ${
-                            isSelected
-                              ? 'bg-emerald-700 border-emerald-700 text-white shadow-xs'
-                              : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-emerald-50/50 hover:border-emerald-200'
-                          }`}
+                          className={`px-2 py-2 rounded-xl border-2 font-bold text-xs transition-all duration-150 active:scale-95 ${isSelected
+                            ? 'bg-emerald-700 border-emerald-700 text-white shadow-xs'
+                            : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-emerald-50/50 hover:border-emerald-200'
+                            }`}
                         >
                           {course === 'All' ? 'All' : course === 'BSED' ? 'BSEd' : course}
                         </button>
@@ -2207,11 +2753,174 @@ function StudentManagement() {
           </div>
         )}
 
+        {/* Drop Student Modal (Official vs Unofficial Drop) */}
+        {dropModalStudent && (
+          <div
+            className="fixed inset-0 bg-emerald-950/75 backdrop-blur-md flex items-center justify-center z-[9999] p-3 sm:p-4 animate-fade-in"
+            onClick={() => !isSubmittingDrop && setDropModalStudent(null)}
+          >
+            <div
+              className="bg-white rounded-3xl shadow-2xl w-full max-w-lg p-5 sm:p-6 border border-emerald-100/80 overflow-hidden animate-scale-up"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between pb-3 mb-4 border-b border-gray-100">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center font-bold">
+                    <UserX className="w-5 h-5 text-amber-700" />
+                  </div>
+                  <div>
+                    <h3 className="text-base sm:text-lg font-black text-gray-900 leading-tight">
+                      Drop Student
+                    </h3>
+                    <p className="text-xs text-gray-500 font-medium">
+                      Select drop classification &amp; record dropping details
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => !isSubmittingDrop && setDropModalStudent(null)}
+                  className="p-1.5 text-gray-400 hover:text-gray-600 rounded-xl hover:bg-gray-100 transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Student identity preview */}
+              <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-2xl p-3 mb-4 flex items-center gap-3">
+                <div className="w-11 h-11 rounded-xl bg-emerald-200/60 overflow-hidden flex items-center justify-center font-black text-emerald-900 text-xs shrink-0">
+                  {dropModalStudent.photo || dropModalStudent.registration_photo || dropModalStudent.id_photo_2x2 ? (
+                    <img
+                      src={dropModalStudent.photo || dropModalStudent.registration_photo || dropModalStudent.id_photo_2x2}
+                      alt={dropModalStudent.name}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span>{(dropModalStudent.name || 'S').charAt(0)}</span>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs sm:text-sm font-black text-emerald-950 truncate">
+                    {toTitleCase(dropModalStudent.name || `${dropModalStudent.lastName || ''}, ${dropModalStudent.firstName || ''}`)}
+                  </p>
+                  <p className="text-[11px] text-emerald-800 font-semibold truncate">
+                    {dropModalStudent.studentId || 'No ID'} • {dropModalStudent.department || dropModalStudent.nstpComponent} • {dropModalStudent.program || 'No Program'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Classification Selector */}
+              <div className="space-y-2.5 mb-4">
+                <label className="block text-xs font-black text-gray-700 uppercase tracking-wider">
+                  Classification of Drop:
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div
+                    onClick={() => setDropModalType('Official Drop')}
+                    className={`p-3 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between ${dropModalType === 'Official Drop'
+                      ? 'border-amber-500 bg-amber-50/80 shadow-xs ring-2 ring-amber-300/40'
+                      : 'border-gray-200 hover:border-amber-300 bg-white'
+                      }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                        <FileText className="w-4 h-4 text-amber-600" /> Official Drop
+                      </span>
+                      <input
+                        type="radio"
+                        name="dropTypeRadio"
+                        checked={dropModalType === 'Official Drop'}
+                        onChange={() => setDropModalType('Official Drop')}
+                        className="accent-amber-600 cursor-pointer"
+                      />
+                    </div>
+                    <p className="text-[10.5px] text-amber-900/80 font-medium leading-relaxed">
+                      With official dropping slip, formal withdrawal, or approved transfer.
+                    </p>
+                  </div>
+
+                  <div
+                    onClick={() => setDropModalType('Unofficial Drop')}
+                    className={`p-3 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between ${dropModalType === 'Unofficial Drop'
+                      ? 'border-rose-500 bg-rose-50/80 shadow-xs ring-2 ring-rose-300/40'
+                      : 'border-gray-200 hover:border-rose-300 bg-white'
+                      }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-black text-rose-950 flex items-center gap-1.5">
+                        <AlertCircle className="w-4 h-4 text-rose-600" /> Unofficial Drop
+                      </span>
+                      <input
+                        type="radio"
+                        name="dropTypeRadio"
+                        checked={dropModalType === 'Unofficial Drop'}
+                        onChange={() => setDropModalType('Unofficial Drop')}
+                        className="accent-rose-600 cursor-pointer"
+                      />
+                    </div>
+                    <p className="text-[10.5px] text-rose-900/80 font-medium leading-relaxed">
+                      Due to excessive absences (3+ NSTP days missed), AWOL, or stopped attending.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Reason / Notes */}
+              <div className="mb-4">
+                <label className="block text-xs font-black text-gray-700 uppercase tracking-wider mb-1.5">
+                  Reason / Dropping Slip Reference (Optional):
+                </label>
+                <textarea
+                  rows={2}
+                  value={dropModalReason}
+                  onChange={(e) => setDropModalReason(e.target.value)}
+                  placeholder={
+                    dropModalType === 'Official Drop'
+                      ? 'e.g., Dropping Slip #1042 filed, medical reasons / transfer of residence'
+                      : 'e.g., Exceeded maximum allowable absences without excuse notice (missed 4 sessions)'
+                  }
+                  className="w-full p-2.5 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none resize-none font-medium"
+                />
+              </div>
+
+              {/* Impact Notice */}
+              <div className="bg-gray-50 border border-gray-200 rounded-xl p-2.5 mb-5 text-[11px] text-gray-600 font-medium">
+                💡 <strong>Notice:</strong> This student will be automatically removed from active student lists, total counts, component counts, and attendance rosters. Their data is safely preserved in the <strong>Dropped Students Registry</strong> where you can restore them anytime.
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={isSubmittingDrop}
+                  onClick={() => setDropModalStudent(null)}
+                  className="px-4 py-2 text-xs font-bold text-gray-600 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmittingDrop}
+                  onClick={handleConfirmDropStudent}
+                  className={`px-5 py-2 text-xs font-black text-white rounded-xl shadow-sm flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 ${dropModalType === 'Official Drop'
+                    ? 'bg-amber-600 hover:bg-amber-700 border border-amber-600'
+                    : 'bg-rose-600 hover:bg-rose-700 border border-rose-600'
+                    }`}
+                >
+                  <UserX className="w-4 h-4" />
+                  <span>{isSubmittingDrop ? 'Dropping...' : `Confirm ${dropModalType}`}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Add Student Modal */}
         {showAddModal && (
           <div className="fixed inset-0 bg-emerald-950/75 backdrop-blur-md flex items-center justify-center z-50 p-3 sm:p-4 animate-fade-in" onClick={() => setShowAddModal(false)}>
-            <div 
-              className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl sm:max-w-3xl lg:max-w-4xl max-h-[92vh] flex flex-col border border-emerald-100/80 overflow-hidden" 
+            <div
+              className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl sm:max-w-3xl lg:max-w-4xl max-h-[92vh] flex flex-col border border-emerald-100/80 overflow-hidden"
               onClick={(e) => e.stopPropagation()}
               onKeyDown={(e) => {
                 if (e.key === 'Tab') {
@@ -2245,7 +2954,7 @@ function StudentManagement() {
 
               {/* Form Body - Synchronized with Enrollment.jsx */}
               <div className="p-5 sm:p-6 overflow-y-auto space-y-5 text-xs sm:text-sm">
-                
+
                 {/* 1. Personal & Address Identification */}
                 <div className="bg-gray-50/70 rounded-2xl p-4 sm:p-5 border border-gray-100 space-y-4">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-emerald-950 flex items-center gap-1.5">
@@ -2342,47 +3051,53 @@ function StudentManagement() {
                     </div>
                   </div>
 
-                  {/* Birth Date */}
-                  <div className="grid grid-cols-3 gap-3.5">
-                    <div>
-                      <label htmlFor="add-birth-month" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Birth Month *</label>
-                      <input
-                        type="text"
-                        id="add-birth-month"
-                        name="birthMonth"
-                        value={formData.birthMonth || ''}
-                        onChange={handleFormFieldChange}
-                        placeholder="1-12"
-                        className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-medium text-xs sm:text-sm"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="add-birth-day" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Birth Day *</label>
-                      <input
-                        type="text"
-                        id="add-birth-day"
-                        name="birthDay"
-                        value={formData.birthDay || ''}
-                        onChange={handleFormFieldChange}
-                        placeholder="1-31"
-                        className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-medium text-xs sm:text-sm"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="add-birth-year" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Birth Year *</label>
-                      <input
-                        type="text"
-                        id="add-birth-year"
-                        name="birthYear"
-                        value={formData.birthYear || ''}
-                        onChange={handleFormFieldChange}
-                        placeholder="YYYY"
-                        className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-medium text-xs sm:text-sm"
-                        required
-                      />
-                    </div>
+                  {/* Birthdate */}
+                  <div>
+                    <label htmlFor="add-birth-date" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Birthdate *</label>
+                    <input
+                      type="date"
+                      id="add-birth-date"
+                      name="birthDate"
+                      max={`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`}
+                      value={
+                        formData.birthYear && formData.birthMonth && formData.birthDay
+                          ? `${formData.birthYear}-${String(formData.birthMonth).padStart(2, '0')}-${String(formData.birthDay).padStart(2, '0')}`
+                          : (formData.birthDate || '')
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) {
+                          setFormData(prev => ({ ...prev, birthDate: '', birthYear: '', birthMonth: '', birthDay: '', age: '' }));
+                          return;
+                        }
+                        const [y, m, d] = val.split('-');
+                        const currentYr = new Date().getFullYear();
+                        let safeY = y;
+                        if (parseInt(safeY, 10) > currentYr) safeY = currentYr.toString();
+
+                        const birth = new Date(parseInt(safeY, 10), parseInt(m, 10) - 1, parseInt(d, 10));
+                        let calcAge = '';
+                        if (!isNaN(birth.getTime())) {
+                          const today = new Date();
+                          let a = today.getFullYear() - birth.getFullYear();
+                          const mDiff = today.getMonth() - birth.getMonth();
+                          if (mDiff < 0 || (mDiff === 0 && today.getDate() < birth.getDate())) {
+                            a--;
+                          }
+                          calcAge = a >= 0 && a <= 120 ? a.toString() : '';
+                        }
+                        setFormData(prev => ({
+                          ...prev,
+                          birthDate: val,
+                          birthYear: safeY,
+                          birthMonth: String(parseInt(m, 10)),
+                          birthDay: String(parseInt(d, 10)),
+                          age: calcAge
+                        }));
+                      }}
+                      className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-medium text-xs sm:text-sm cursor-pointer"
+                      required
+                    />
                   </div>
 
                   {/* Age, Civil Status, Sex, Registered Voter */}
@@ -2394,7 +3109,7 @@ function StudentManagement() {
                         id="add-age"
                         name="age"
                         readOnly
-                        placeholder="Auto"
+                        placeholder="Auto-computed"
                         value={formData.age || ''}
                         className="w-full px-3.5 py-2.5 bg-gray-100 border border-gray-200 rounded-xl outline-none font-bold text-emerald-950 text-xs sm:text-sm cursor-not-allowed"
                       />
@@ -2466,7 +3181,7 @@ function StudentManagement() {
                             const raw = e.target.value.replace(/[^0-9.'"]/g, '');
                             setHeightInput(raw);
                             const cmVal = convertToCm(raw, heightUnit);
-                            setFormData({...formData, height: cmVal});
+                            setFormData({ ...formData, height: cmVal });
                           }}
                           className="flex-1 min-w-0 px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-medium text-xs sm:text-sm"
                           required
@@ -2479,7 +3194,7 @@ function StudentManagement() {
                             const newUnit = e.target.value;
                             setHeightUnit(newUnit);
                             const cmVal = convertToCm(heightInput, newUnit);
-                            setFormData({...formData, height: cmVal});
+                            setFormData({ ...formData, height: cmVal });
                           }}
                           className="px-3 py-2.5 bg-gray-100 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 outline-none cursor-pointer hover:bg-gray-200"
                         >
@@ -2506,7 +3221,7 @@ function StudentManagement() {
                             const raw = e.target.value.replace(/[^0-9.]/g, '');
                             setWeightInput(raw);
                             const kgVal = convertToKg(raw, weightUnit);
-                            setFormData({...formData, weight: kgVal});
+                            setFormData({ ...formData, weight: kgVal });
                           }}
                           className="flex-1 min-w-0 px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-medium text-xs sm:text-sm"
                           required
@@ -2519,7 +3234,7 @@ function StudentManagement() {
                             const newUnit = e.target.value;
                             setWeightUnit(newUnit);
                             const kgVal = convertToKg(weightInput, newUnit);
-                            setFormData({...formData, weight: kgVal});
+                            setFormData({ ...formData, weight: kgVal });
                           }}
                           className="px-3 py-2.5 bg-gray-100 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 outline-none cursor-pointer hover:bg-gray-200"
                         >
@@ -2688,7 +3403,7 @@ function StudentManagement() {
                       </select>
                     </div>
                     <div>
-                      <label htmlFor="add-department" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">NSTP Track / Department *</label>
+                      <label htmlFor="add-department" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">NSTP Component *</label>
                       <select
                         id="add-department"
                         name="department"
@@ -2697,10 +3412,24 @@ function StudentManagement() {
                         className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-bold text-xs sm:text-sm text-emerald-900 cursor-pointer"
                         required
                       >
-                        <option value="">Select Track *</option>
+                        <option value="">Select Component *</option>
                         <option value="CWTS">CWTS (Civic Welfare)</option>
                         <option value="LTS">LTS (Literacy Training)</option>
                         <option value="ROTC">ROTC (Military Science)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="add-enrollment-type" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Enrollment Type *</label>
+                      <select
+                        id="add-enrollment-type"
+                        name="enrollment_type"
+                        value={formData.enrollment_type || 'Regular'}
+                        onChange={handleFormFieldChange}
+                        className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-bold text-xs sm:text-sm text-emerald-900 cursor-pointer"
+                        required
+                      >
+                        <option value="Regular">Regular Enrollment</option>
+                        <option value="Cross Enrollment">Cross Enrollment</option>
                       </select>
                     </div>
                     <div>
@@ -2715,13 +3444,13 @@ function StudentManagement() {
                         disabled={!formData.department}
                         className="w-full px-3.5 py-2.5 bg-emerald-50/70 border border-emerald-300 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-bold text-xs sm:text-sm text-emerald-950 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        <option value="">{formData.department ? 'Unassigned' : 'Select Track First'}</option>
+                        <option value="">{formData.department ? 'Unassigned' : 'Select Component First'}</option>
                         {getAvailableSectionsForDept(formData.department).map((sec) => (
                           <option key={sec} value={sec}>{sec}</option>
                         ))}
                       </select>
                     </div>
-                    <div className="sm:col-span-2">
+                    <div>
                       <label htmlFor="add-year-level" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Year Level *</label>
                       <select
                         id="add-year-level"
@@ -2746,7 +3475,7 @@ function StudentManagement() {
                     <Heart className="w-4 h-4 text-emerald-700" />
                     3. Emergency Contact &amp; 2x2 ID Photo
                   </h4>
-                  
+
                   {/* Emergency Contact Person & Number */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
@@ -2786,15 +3515,35 @@ function StudentManagement() {
                     <p className="text-[11px] text-slate-500 mb-3">
                       Required for official NSTP ID Card printing. Gamitin ang live camera o mag-upload ng 2x2 photo (puting background, may kwelyo, nakaharap nang maayos).
                     </p>
-                    
+
                     <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3.5">
-                      <div className="w-20 h-24 bg-white rounded-xl border-2 border-emerald-400 overflow-hidden flex items-center justify-center shrink-0 shadow-sm relative group">
-                        {formData.id_photo_2x2 || formData.photo || formData.registrationPhoto ? (
+                      <div
+                        onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                        onDrop={(e) => {
+                          e.preventDefault(); e.stopPropagation();
+                          const file = e.dataTransfer?.files?.[0];
+                          if (file && file.type.startsWith('image/')) {
+                            const reader = new FileReader();
+                            reader.onload = async (ev) => {
+                              const compressed = await compressPhoto(ev.target.result);
+                              setFormData(prev => ({
+                                ...prev,
+                                id_photo_2x2: compressed,
+                                photo: compressed
+                              }));
+                            };
+                            reader.readAsDataURL(file);
+                          }
+                        }}
+                        className="w-20 h-24 bg-white rounded-xl border-2 border-emerald-400 overflow-hidden flex items-center justify-center shrink-0 shadow-sm relative group cursor-pointer"
+                        title="Drag and drop photo here or choose file"
+                      >
+                        {formData.id_photo_2x2 || formData.photo ? (
                           <>
-                            <img src={formData.id_photo_2x2 || formData.photo || formData.registrationPhoto} alt="2x2 Preview" className="w-full h-full object-cover object-top" />
+                            <img src={formData.id_photo_2x2 || formData.photo} alt="2x2 Preview" className="w-full h-full object-cover object-top" />
                             <button
                               type="button"
-                              onClick={() => setPhotoViewer(formData.id_photo_2x2 || formData.photo || formData.registrationPhoto)}
+                              onClick={() => setPhotoViewer(formData.id_photo_2x2 || formData.photo)}
                               className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-[11px] font-bold cursor-pointer"
                             >
                               🔍 View
@@ -2807,7 +3556,7 @@ function StudentManagement() {
                           </div>
                         )}
                       </div>
-                      
+
                       <div className="flex-1 flex flex-wrap items-center gap-2">
                         {/* Live Camera Button */}
                         <button
@@ -2822,7 +3571,7 @@ function StudentManagement() {
                         {/* File Upload Button */}
                         <label htmlFor="add-file-input" className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-gray-100 text-gray-800 font-bold text-xs rounded-xl border border-gray-300 shadow-2xs cursor-pointer active:scale-95 transition-all">
                           <Upload className="w-3.5 h-3.5 text-emerald-700" />
-                          <span>{formData.id_photo_2x2 || formData.photo || formData.registrationPhoto ? 'Change File' : 'Upload File'}</span>
+                          <span>{formData.id_photo_2x2 || formData.photo ? 'Change File' : 'Upload File'}</span>
                           <input
                             ref={fileInputAddRef}
                             type="file"
@@ -2838,9 +3587,7 @@ function StudentManagement() {
                                 setFormData(prev => ({
                                   ...prev,
                                   id_photo_2x2: compressed,
-                                  photo: compressed,
-                                  registrationPhoto: compressed,
-                                  registration_photo: compressed
+                                  photo: compressed
                                 }));
                               };
                               reader.readAsDataURL(file);
@@ -2850,15 +3597,14 @@ function StudentManagement() {
                         </label>
 
                         {/* Remove / Reset Button */}
-                        {(formData.id_photo_2x2 || formData.photo || formData.registrationPhoto) && (
+                        {(formData.id_photo_2x2 || formData.photo) && (
                           <button
                             type="button"
                             onClick={() => {
                               setFormData(prev => ({
                                 ...prev,
                                 id_photo_2x2: '',
-                                photo: '',
-                                registrationPhoto: ''
+                                photo: ''
                               }));
                             }}
                             className="inline-flex items-center gap-1 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs rounded-xl border border-rose-200 transition-colors cursor-pointer"
@@ -2909,7 +3655,7 @@ function StudentManagement() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              
+
               <div className="p-3 sm:p-6 space-y-4 sm:space-y-6">
                 {/* Step 1: Personal & Demographic Information */}
                 <div className="bg-gray-50/70 rounded-2xl p-3.5 sm:p-5 border border-gray-200/80 shadow-2xs">
@@ -2977,7 +3723,7 @@ function StudentManagement() {
                             try {
                               const d = new Date(currentViewStudent.birthDate || currentViewStudent.birth_date);
                               if (!isNaN(d.getTime())) return new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' }).format(d);
-                            } catch (_) {}
+                            } catch (_) { }
                             return currentViewStudent.birthDate || currentViewStudent.birth_date;
                           }
                           if (currentViewStudent.birthYear && currentViewStudent.birthMonth && currentViewStudent.birthDay) {
@@ -3015,11 +3761,10 @@ function StudentManagement() {
                           const raw = currentViewStudent.registeredVoter || currentViewStudent.isVoter || currentViewStudent.voter;
                           const isYes = String(raw || '').trim().toLowerCase() === 'yes';
                           return (
-                            <span className={`inline-block font-black text-xs px-2.5 py-0.5 rounded-full ${
-                              isYes
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                : 'bg-amber-100 text-amber-900 border border-amber-300'
-                            }`}>
+                            <span className={`inline-block font-black text-xs px-2.5 py-0.5 rounded-full ${isYes
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                              : 'bg-amber-100 text-amber-900 border border-amber-300'
+                              }`}>
                               {isYes ? 'Yes' : 'No'}
                             </span>
                           );
@@ -3107,7 +3852,7 @@ function StudentManagement() {
                         <GraduationCap className="w-4 h-4" />
                       </div>
                       <div>
-                        <h4 className="text-xs sm:text-sm font-black text-emerald-950 uppercase tracking-wider">2. Academic Information &amp; NSTP Track</h4>
+                        <h4 className="text-xs sm:text-sm font-black text-emerald-950 uppercase tracking-wider">2. Academic Information &amp; NSTP Component</h4>
                         <p className="text-[10.5px] sm:text-xs text-gray-500 font-medium">Degree program, section, year level, and official grade records</p>
                       </div>
                     </div>
@@ -3119,20 +3864,19 @@ function StudentManagement() {
                       const isInc = finalGrade === 'INC' || remarks === 'Incomplete';
                       const isDrp = finalGrade === 'DRP' || remarks === 'Dropped';
                       return (
-                        <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border ${
-                          isPassed ? 'bg-emerald-100 text-emerald-950 border-emerald-300' :
+                        <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border ${isPassed ? 'bg-emerald-100 text-emerald-950 border-emerald-300' :
                           isFailed ? 'bg-rose-100 text-rose-950 border-rose-300 font-black' :
-                          isInc ? 'bg-amber-100 text-amber-950 border-amber-300 font-black' :
-                          isDrp ? 'bg-purple-100 text-purple-950 border-purple-300' :
-                          'bg-gray-100 text-gray-900 border-gray-200'
-                        }`}>
+                            isInc ? 'bg-amber-100 text-amber-950 border-amber-300 font-black' :
+                              isDrp ? 'bg-purple-100 text-purple-950 border-purple-300' :
+                                'bg-gray-100 text-gray-900 border-gray-200'
+                          }`}>
                           Overall Rating: {finalGrade} ({remarks})
                         </span>
                       );
                     })()}
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 mb-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 mb-3">
                     <div>
                       <label className="block text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1">Degree Program</label>
                       <div className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-gray-200 rounded-xl font-black text-emerald-950 shadow-2xs">
@@ -3160,27 +3904,42 @@ function StudentManagement() {
                     </div>
                     <div>
                       <label className="block text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1">Year Level</label>
-                      <div className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-gray-200 rounded-xl font-bold text-gray-900 shadow-2xs">
+                      <div className="w-full h-10 px-3 text-xs sm:text-sm bg-white border border-gray-200 rounded-xl font-bold text-gray-900 shadow-2xs flex items-center">
                         {currentViewStudent.yearLevel || currentViewStudent.year || '-'}
                       </div>
                     </div>
                     <div>
                       <label className="block text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1">NSTP Component</label>
-                      <div className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-gray-200 rounded-xl font-bold text-gray-900 shadow-2xs flex items-center">
-                        <span className={`px-2 py-0.5 rounded-full text-xs font-black uppercase tracking-wider ${
-                          (currentViewStudent.department || currentViewStudent.nstpComponent) === 'CWTS' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' :
+                      <div className="w-full h-10 px-3 text-xs sm:text-sm bg-white border border-gray-200 rounded-xl font-bold text-gray-900 shadow-2xs flex items-center">
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-black uppercase tracking-wider ${(currentViewStudent.department || currentViewStudent.nstpComponent) === 'CWTS' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' :
                           (currentViewStudent.department || currentViewStudent.nstpComponent) === 'LTS' ? 'bg-purple-100 text-purple-800 border border-purple-300' :
-                          (currentViewStudent.department || currentViewStudent.nstpComponent) === 'ROTC' ? 'bg-rose-100 text-rose-800 border border-rose-300' :
-                          'bg-gray-100 text-gray-800 border border-gray-200'
-                        }`}>
+                            (currentViewStudent.department || currentViewStudent.nstpComponent) === 'ROTC' ? 'bg-rose-100 text-rose-800 border border-rose-300' :
+                              'bg-gray-100 text-gray-800 border border-gray-200'
+                          }`}>
                           {currentViewStudent.department || currentViewStudent.nstpComponent || '-'}
                         </span>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1">Enrollment Type</label>
+                      <div className="w-full h-10 px-2.5 sm:px-3 bg-white border border-gray-200 rounded-xl font-bold shadow-2xs flex items-center">
+                        {String(currentViewStudent.enrollment_type || currentViewStudent.enrollmentType || '').toLowerCase().includes('cross') ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider bg-amber-500 text-white shadow-xs">
+                            <span className="w-1.5 h-1.5 rounded-full bg-white shrink-0"></span>
+                            Cross-Enrollee
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider bg-blue-600 text-white shadow-xs">
+                            <span className="w-1.5 h-1.5 rounded-full bg-white shrink-0"></span>
+                            Regular
+                          </span>
+                        )}
                       </div>
                     </div>
                     {/* Final Grade Card */}
                     <div>
                       <label className="block text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-amber-900 mb-1">Cumulative Rating</label>
-                      <div className="w-full px-3 py-2 text-xs sm:text-sm bg-amber-50/50 border border-amber-300 rounded-xl shadow-2xs flex items-center">
+                      <div className="w-full h-10 px-3 text-xs sm:text-sm bg-amber-50/50 border border-amber-300 rounded-xl shadow-2xs flex items-center">
                         {(() => {
                           const { finalGrade, remarks } = getStudentGradeInfo(currentViewStudent);
                           if (!finalGrade) return <span className="text-xs text-gray-400 font-bold">Pending</span>;
@@ -3189,12 +3948,10 @@ function StudentManagement() {
                           const isInc = finalGrade === 'INC' || remarks === 'Incomplete';
                           return (
                             <div className="flex items-center gap-1">
-                              <span className={`font-black text-xs sm:text-sm ${
-                                isPassed ? 'text-emerald-950' : isFailed ? 'text-rose-700' : isInc ? 'text-amber-700' : 'text-gray-900'
-                              }`}>{finalGrade}</span>
-                              <span className={`text-[9.5px] font-extrabold ${
-                                isPassed ? 'text-emerald-700' : isFailed ? 'text-rose-600' : isInc ? 'text-amber-600' : 'text-gray-600'
-                              }`}>({remarks})</span>
+                              <span className={`font-black text-xs sm:text-sm ${isPassed ? 'text-emerald-950' : isFailed ? 'text-rose-700' : isInc ? 'text-amber-700' : 'text-gray-900'
+                                }`}>{finalGrade}</span>
+                              <span className={`text-[9.5px] font-extrabold ${isPassed ? 'text-emerald-700' : isFailed ? 'text-rose-600' : isInc ? 'text-amber-600' : 'text-gray-600'
+                                }`}>({remarks})</span>
                             </div>
                           );
                         })()}
@@ -3216,11 +3973,10 @@ function StudentManagement() {
                           const isPass = parseFloat(g1) <= 3.0 && parseFloat(g1) >= 1.0;
                           const isFail = g1 === '5.00' || parseFloat(g1) >= 4.0;
                           return (
-                            <span className={`px-2 py-0.5 rounded-md text-xs font-black border ${
-                              isPass ? 'bg-emerald-100 text-emerald-950 border-emerald-300' :
+                            <span className={`px-2 py-0.5 rounded-md text-xs font-black border ${isPass ? 'bg-emerald-100 text-emerald-950 border-emerald-300' :
                               isFail ? 'bg-rose-100 text-rose-950 border-rose-300' :
-                              'bg-amber-100 text-amber-950 border-amber-300'
-                            }`}>
+                                'bg-amber-100 text-amber-950 border-amber-300'
+                              }`}>
                               {g1} {isPass ? '(Passed)' : isFail ? '(Failed)' : '(INC)'}
                             </span>
                           );
@@ -3241,13 +3997,12 @@ function StudentManagement() {
                           const isInc = g2 === 'INC';
                           const isDrp = g2 === 'DRP';
                           return (
-                            <span className={`px-2 py-0.5 rounded-md text-xs font-black border ${
-                              isPass ? 'bg-emerald-100 text-emerald-950 border-emerald-300' :
+                            <span className={`px-2 py-0.5 rounded-md text-xs font-black border ${isPass ? 'bg-emerald-100 text-emerald-950 border-emerald-300' :
                               isFail ? 'bg-rose-100 text-rose-950 border-rose-300' :
-                              isInc ? 'bg-amber-100 text-amber-950 border-amber-300' :
-                              isDrp ? 'bg-purple-100 text-purple-950 border-purple-300' :
-                              'bg-gray-100 text-gray-800 border-gray-200'
-                            }`}>
+                                isInc ? 'bg-amber-100 text-amber-950 border-amber-300' :
+                                  isDrp ? 'bg-purple-100 text-purple-950 border-purple-300' :
+                                    'bg-gray-100 text-gray-800 border-gray-200'
+                              }`}>
                               {g2} {isPass ? '(Passed)' : isFail ? '(Failed)' : isInc ? '(INC)' : isDrp ? '(Dropped)' : ''}
                             </span>
                           );
@@ -3286,28 +4041,38 @@ function StudentManagement() {
                 </div>
 
                 {/* Step 4: Official Student Documents & Photos Section - Admin only */}
-                {isAdmin && (
-                  <div className="bg-slate-50/90 p-3.5 sm:p-5 rounded-2xl border border-slate-200/80 shadow-2xs">
-                  <div className="flex items-center justify-between mb-3.5 pb-2.5 border-b border-slate-200/80">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-xl bg-emerald-700 text-white flex items-center justify-center font-black text-xs shadow-xs shrink-0">
-                        <FileText className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <h4 className="text-xs sm:text-sm font-black text-emerald-950 uppercase tracking-wider">4. Student Official Documents &amp; Photos</h4>
-                        <p className="text-[10.5px] sm:text-xs text-gray-500 font-medium">Click thumbnail or expand button to inspect full size</p>
-                      </div>
-                    </div>
-                  </div>
+                {isAdmin && (() => {
+                  const isArchived = isPastBatchOrStudent(currentViewStudent);
+                  const photoSrc = currentViewStudent.id_photo_2x2 || currentViewStudent.photo || currentViewStudent.idPhoto2x2 || (isArchived ? getArchived2x2Photo(currentViewStudent) : null);
+                  const isGeneratedPhotoSvg = isArchived && !currentViewStudent.id_photo_2x2 && !currentViewStudent.photo && !currentViewStudent.idPhoto2x2;
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    {/* 1. Official 2x2 ID Photo Card */}
-                    {(() => {
-                      const isArchived = isPastBatchOrStudent(currentViewStudent);
-                      const photoSrc = currentViewStudent.id_photo_2x2 || currentViewStudent.photo || currentViewStudent.idPhoto2x2 || (isArchived ? getArchived2x2Photo(currentViewStudent) : null);
-                      const isGeneratedSvg = isArchived && !currentViewStudent.id_photo_2x2 && !currentViewStudent.photo && !currentViewStudent.idPhoto2x2;
+                  // Resolve genuine COR: must not be empty and must not be a duplicate copy of the 2x2 ID photo
+                  let regSrc = currentViewStudent.registrationPhoto || currentViewStudent.registration_photo || currentViewStudent.reg_form || currentViewStudent.cor || currentViewStudent.coe || (isArchived ? getArchivedCorDoc(currentViewStudent, archiveViewData?.year) : null);
+                  if (regSrc && photoSrc && regSrc === photoSrc) {
+                    regSrc = null;
+                  }
+                  const hasCor = Boolean(regSrc);
+                  const isPdf = typeof regSrc === 'string' && regSrc.startsWith('data:application/pdf');
+                  const isGeneratedCorSvg = isArchived && !currentViewStudent.registrationPhoto && !currentViewStudent.registration_photo && !currentViewStudent.reg_form && !currentViewStudent.cor && !currentViewStudent.coe;
 
-                      return (
+                  return (
+                    <div className="bg-slate-50/90 p-3.5 sm:p-5 rounded-2xl border border-slate-200/80 shadow-2xs">
+                      <div className="flex items-center justify-between mb-3.5 pb-2.5 border-b border-slate-200/80">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-xl bg-emerald-700 text-white flex items-center justify-center font-black text-xs shadow-xs shrink-0">
+                            <FileText className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <h4 className="text-xs sm:text-sm font-black text-emerald-950 uppercase tracking-wider">
+                              {hasCor ? '4. Student Official Documents & Photos' : '4. Official 2x2 ID Photo'}
+                            </h4>
+                            <p className="text-[10.5px] sm:text-xs text-gray-500 font-medium">Click thumbnail or expand button to inspect full size</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className={`grid grid-cols-1 ${hasCor ? 'sm:grid-cols-2' : ''} gap-3.5`}>
+                        {/* 1. Official 2x2 ID Photo Card */}
                         <div className="bg-white p-3.5 rounded-2xl border border-emerald-200/80 shadow-2xs flex flex-col justify-between hover:border-emerald-400 transition-colors">
                           <div>
                             <div className="flex items-center justify-between mb-2">
@@ -3317,7 +4082,7 @@ function StudentManagement() {
                               </span>
                               {photoSrc ? (
                                 <span className="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                  {isGeneratedSvg ? 'Archived Photo' : 'Available'}
+                                  {isGeneratedPhotoSvg ? 'Archived Photo' : 'Available'}
                                 </span>
                               ) : (
                                 <span className="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
@@ -3327,22 +4092,21 @@ function StudentManagement() {
                             </div>
 
                             <div className="flex items-center gap-3 my-2">
-                              <div 
+                              <div
                                 onClick={() => {
                                   if (photoSrc) setPhotoViewer({ url: photoSrc, title: `${currentViewStudent.name || 'Student'} - Official 2x2 ID Photo`, isPdf: false });
                                 }}
-                                className={`w-20 h-24 rounded-xl border-2 border-emerald-300 overflow-hidden bg-slate-100 flex items-center justify-center shrink-0 relative group shadow-xs ${
-                                  photoSrc ? 'cursor-pointer hover:border-emerald-500' : ''
-                                }`}
+                                className={`w-20 h-24 rounded-xl border-2 border-emerald-300 overflow-hidden bg-slate-100 flex items-center justify-center shrink-0 relative group shadow-xs ${photoSrc ? 'cursor-pointer hover:border-emerald-500' : ''
+                                  }`}
                               >
                                 {photoSrc ? (
                                   <>
-                                    <img 
-                                      src={photoSrc} 
-                                      alt="2x2 ID Photo" 
+                                    <img
+                                      src={photoSrc}
+                                      alt="2x2 ID Photo"
                                       loading="lazy"
                                       decoding="async"
-                                      className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform" 
+                                      className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform"
                                     />
                                     <div className="absolute inset-0 bg-emerald-950/40 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center text-white text-[10px] font-black gap-1">
                                       <Eye className="w-4 h-4" />
@@ -3382,81 +4146,57 @@ function StudentManagement() {
                             </div>
                           </div>
                         </div>
-                      );
-                    })()}
 
-                    {/* 2. Certificate of Registration (COR / Regform) Card */}
-                    {(() => {
-                      const isArchived = isPastBatchOrStudent(currentViewStudent);
-                      const regSrc = currentViewStudent.registrationPhoto || currentViewStudent.registration_photo || currentViewStudent.reg_form || currentViewStudent.cor || currentViewStudent.coe || currentViewStudent.photoUrl || (isArchived ? getArchivedCorDoc(currentViewStudent, archiveViewData?.year) : null);
-                      const isPdf = typeof regSrc === 'string' && regSrc.startsWith('data:application/pdf');
-                      const isGeneratedSvg = isArchived && !currentViewStudent.registrationPhoto && !currentViewStudent.registration_photo && !currentViewStudent.reg_form && !currentViewStudent.cor && !currentViewStudent.coe && !currentViewStudent.photoUrl;
-
-                      return (
-                        <div className="bg-white p-3.5 rounded-2xl border border-emerald-200/80 shadow-2xs flex flex-col justify-between hover:border-emerald-400 transition-colors">
-                          <div>
-                            <div className="flex items-center justify-between mb-2">
-                              <span className="text-[11px] font-black uppercase text-emerald-900 flex items-center gap-1.5">
-                                <FileText className="w-3.5 h-3.5 text-emerald-600" />
-                                Registration Form (COR)
-                              </span>
-                              {regSrc ? (
+                        {/* 2. Certificate of Registration (COR / Regform) Card — ONLY rendered if student submitted a real COR document */}
+                        {hasCor && (
+                          <div className="bg-white p-3.5 rounded-2xl border border-emerald-200/80 shadow-2xs flex flex-col justify-between hover:border-emerald-400 transition-colors">
+                            <div>
+                              <div className="flex items-center justify-between mb-2">
+                                <span className="text-[11px] font-black uppercase text-emerald-900 flex items-center gap-1.5">
+                                  <FileText className="w-3.5 h-3.5 text-emerald-600" />
+                                  Registration Form (COR)
+                                </span>
                                 <span className="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                  {isGeneratedSvg ? 'Archived Document' : 'Available'}
+                                  {isGeneratedCorSvg ? 'Archived Document' : 'Available'}
                                 </span>
-                              ) : (
-                                <span className="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
-                                  No Regform
-                                </span>
-                              )}
-                            </div>
+                              </div>
 
-                            <div className="flex items-center gap-3 my-2">
-                              <div 
-                                onClick={() => {
-                                  if (regSrc) setPhotoViewer({ url: regSrc, title: `${currentViewStudent.name || 'Student'} - Registration Form (COR)`, isPdf });
-                                }}
-                                className={`w-20 h-24 rounded-xl border-2 border-emerald-300 overflow-hidden bg-slate-100 flex items-center justify-center shrink-0 relative group shadow-xs ${
-                                  regSrc ? 'cursor-pointer hover:border-emerald-500' : ''
-                                }`}
-                              >
-                                {regSrc ? (
-                                  isPdf ? (
+                              <div className="flex items-center gap-3 my-2">
+                                <div
+                                  onClick={() => {
+                                    setPhotoViewer({ url: regSrc, title: `${currentViewStudent.name || 'Student'} - Registration Form (COR)`, isPdf });
+                                  }}
+                                  className="w-20 h-24 rounded-xl border-2 border-emerald-300 overflow-hidden bg-slate-100 flex items-center justify-center shrink-0 relative group shadow-xs cursor-pointer hover:border-emerald-500"
+                                >
+                                  {isPdf ? (
                                     <div className="text-center p-2 text-emerald-800">
                                       <FileText className="w-7 h-7 mx-auto mb-0.5 text-emerald-700" />
                                       <span className="text-[8px] font-black uppercase block">PDF File</span>
                                     </div>
                                   ) : (
                                     <>
-                                      <img 
-                                        src={regSrc} 
-                                        alt="Registration Form (COR)" 
+                                      <img
+                                        src={regSrc}
+                                        alt="Registration Form (COR)"
                                         loading="lazy"
                                         decoding="async"
-                                        className="w-full h-full object-contain p-0.5 bg-white group-hover:scale-105 transition-transform" 
+                                        className="w-full h-full object-contain p-0.5 bg-white group-hover:scale-105 transition-transform"
                                       />
                                       <div className="absolute inset-0 bg-emerald-950/40 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center text-white text-[10px] font-black gap-1">
                                         <Eye className="w-4 h-4" />
                                         <span>Expand</span>
                                       </div>
                                     </>
-                                  )
-                                ) : (
-                                  <div className="text-center p-2 text-slate-400">
-                                    <FileText className="w-7 h-7 mx-auto mb-0.5 opacity-40" />
-                                    <span className="text-[8px] font-black uppercase block">No Regform</span>
-                                  </div>
-                                )}
-                              </div>
+                                  )}
+                                </div>
 
-                              <div className="flex-1 text-left text-xs">
-                                <p className="font-bold text-slate-800 text-[11px] leading-snug">
-                                  Official Enrollment Proof
-                                </p>
-                                <p className="text-[10px] text-slate-500 mt-0.5">
-                                  Certificate of Registration (COR) document.
-                                </p>
-                                {regSrc ? (
+                                <div className="flex-1 text-left text-xs">
+                                  <p className="font-bold text-slate-800 text-[11px] leading-snug">
+                                    Official Enrollment Proof
+                                  </p>
+                                  <p className="text-[10px] text-slate-500 mt-0.5">
+                                    Certificate of Registration (COR) document.
+                                  </p>
                                   <div className="flex flex-wrap items-center gap-1.5 mt-2">
                                     <button
                                       type="button"
@@ -3479,19 +4219,16 @@ function StudentManagement() {
                                       </a>
                                     )}
                                   </div>
-                                ) : (
-                                  <span className="text-[10px] text-slate-400 italic mt-2 block">No COR document submitted</span>
-                                )}
+                                </div>
                               </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-                </div>
-              )}
-            </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
 
               {/* Sticky Footer */}
               <div className="sticky bottom-0 bg-white p-4 border-t flex flex-wrap justify-end gap-2.5">
@@ -3500,13 +4237,12 @@ function StudentManagement() {
                     type="button"
                     onClick={() => handleSendDigitalId(currentViewStudent)}
                     disabled={isPastBatchOrStudent(currentViewStudent) || sendingIdFor === (currentViewStudent.id || currentViewStudent.studentId)}
-                    className={`px-4 py-2 rounded-xl font-bold text-xs transition-all shadow-xs flex items-center gap-1.5 border ${
-                      isPastBatchOrStudent(currentViewStudent)
-                        ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed opacity-60'
-                        : sendingIdFor === (currentViewStudent.id || currentViewStudent.studentId)
+                    className={`px-4 py-2 rounded-xl font-bold text-xs transition-all shadow-xs flex items-center gap-1.5 border ${isPastBatchOrStudent(currentViewStudent)
+                      ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed opacity-60'
+                      : sendingIdFor === (currentViewStudent.id || currentViewStudent.studentId)
                         ? 'bg-amber-100 text-amber-900 border-amber-300 animate-pulse'
                         : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300 cursor-pointer active:scale-95'
-                    }`}
+                      }`}
                     title={isPastBatchOrStudent(currentViewStudent) ? 'Cannot send Digital ID to past or archived students' : `Send Official Digital ID to ${currentViewStudent.email || currentViewStudent.name}`}
                   >
                     <CreditCard className="w-4 h-4 text-emerald-700" />
@@ -3514,16 +4250,43 @@ function StudentManagement() {
                   </button>
                 )}
                 {isAdmin && !viewingArchive && (
-                  <button type="button"
-                    onClick={() => {
-                      const st = currentViewStudent;
-                      closeViewModal();
-                      openEditModal(st);
-                    }}
-                    className="px-5 bg-emerald-700 hover:bg-emerald-800 text-white py-2 rounded-xl font-bold text-xs transition-all shadow-md flex items-center gap-1.5 cursor-pointer active:scale-95"
-                  >
-                    <Pencil className="w-4 h-4 text-amber-300" /> Edit Student
-                  </button>
+                  <>
+                    {currentViewStudent?.status === 'Dropped' ? (
+                      <button type="button"
+                        onClick={() => {
+                          const st = currentViewStudent;
+                          closeViewModal();
+                          handleRestoreDroppedStudent(st);
+                        }}
+                        className="px-4 bg-emerald-600 hover:bg-emerald-700 text-white py-2 rounded-xl font-bold text-xs transition-all shadow-md flex items-center gap-1.5 cursor-pointer active:scale-95 border border-emerald-700"
+                        title="Restore Student to Active Enrollees"
+                      >
+                        <RotateCcw className="w-4 h-4" /> Restore to Active
+                      </button>
+                    ) : (
+                      <button type="button"
+                        onClick={() => {
+                          const st = currentViewStudent;
+                          closeViewModal();
+                          handleDropOutStudent(st);
+                        }}
+                        className="px-4 bg-amber-500 hover:bg-amber-600 text-white py-2 rounded-xl font-bold text-xs transition-all shadow-md flex items-center gap-1.5 cursor-pointer active:scale-95 border border-amber-600"
+                        title="Drop Out Student (Official or Unofficial Drop)"
+                      >
+                        <UserX className="w-4 h-4" /> Drop Out Student
+                      </button>
+                    )}
+                    <button type="button"
+                      onClick={() => {
+                        const st = currentViewStudent;
+                        closeViewModal();
+                        openEditModal(st);
+                      }}
+                      className="px-5 bg-emerald-700 hover:bg-emerald-800 text-white py-2 rounded-xl font-bold text-xs transition-all shadow-md flex items-center gap-1.5 cursor-pointer active:scale-95"
+                    >
+                      <Pencil className="w-4 h-4 text-amber-300" /> Edit Student
+                    </button>
+                  </>
                 )}
                 <button type="button"
                   onClick={closeViewModal}
@@ -3537,8 +4300,8 @@ function StudentManagement() {
         )}
         {isAdmin && showEditModal && (
           <div className="fixed inset-0 bg-emerald-950/75 backdrop-blur-md flex items-center justify-center z-50 p-3 sm:p-4 animate-fade-in" onClick={() => setShowEditModal(false)}>
-            <div 
-              className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl sm:max-w-3xl lg:max-w-4xl max-h-[92vh] flex flex-col border border-emerald-100/80 overflow-hidden" 
+            <div
+              className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl sm:max-w-3xl lg:max-w-4xl max-h-[92vh] flex flex-col border border-emerald-100/80 overflow-hidden"
               onClick={(e) => e.stopPropagation()}
               onKeyDown={(e) => {
                 if (e.key === 'Tab') {
@@ -3572,7 +4335,7 @@ function StudentManagement() {
 
               {/* Form Body - Synchronized with Enrollment.jsx & Add Student Modal */}
               <div className="p-5 sm:p-6 overflow-y-auto space-y-5 text-xs sm:text-sm">
-                
+
                 {/* 1. Personal & Address Identification */}
                 <div className="bg-gray-50/70 rounded-2xl p-4 sm:p-5 border border-gray-100 space-y-4">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-emerald-950 flex items-center gap-1.5">
@@ -3669,47 +4432,53 @@ function StudentManagement() {
                     </div>
                   </div>
 
-                  {/* Birth Date */}
-                  <div className="grid grid-cols-3 gap-3.5">
-                    <div>
-                      <label htmlFor="edit-birth-month" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Birth Month *</label>
-                      <input
-                        type="text"
-                        id="edit-birth-month"
-                        name="birthMonth"
-                        value={formData.birthMonth || ''}
-                        onChange={handleFormFieldChange}
-                        placeholder="1-12"
-                        className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-medium text-xs sm:text-sm"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="edit-birth-day" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Birth Day *</label>
-                      <input
-                        type="text"
-                        id="edit-birth-day"
-                        name="birthDay"
-                        value={formData.birthDay || ''}
-                        onChange={handleFormFieldChange}
-                        placeholder="1-31"
-                        className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-medium text-xs sm:text-sm"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="edit-birth-year" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Birth Year *</label>
-                      <input
-                        type="text"
-                        id="edit-birth-year"
-                        name="birthYear"
-                        value={formData.birthYear || ''}
-                        onChange={handleFormFieldChange}
-                        placeholder="YYYY"
-                        className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-medium text-xs sm:text-sm"
-                        required
-                      />
-                    </div>
+                  {/* Birthdate */}
+                  <div>
+                    <label htmlFor="edit-birth-date" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Birthdate *</label>
+                    <input
+                      type="date"
+                      id="edit-birth-date"
+                      name="birthDate"
+                      max={`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`}
+                      value={
+                        formData.birthYear && formData.birthMonth && formData.birthDay
+                          ? `${formData.birthYear}-${String(formData.birthMonth).padStart(2, '0')}-${String(formData.birthDay).padStart(2, '0')}`
+                          : (formData.birthDate || '')
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) {
+                          setFormData(prev => ({ ...prev, birthDate: '', birthYear: '', birthMonth: '', birthDay: '', age: '' }));
+                          return;
+                        }
+                        const [y, m, d] = val.split('-');
+                        const currentYr = new Date().getFullYear();
+                        let safeY = y;
+                        if (parseInt(safeY, 10) > currentYr) safeY = currentYr.toString();
+
+                        const birth = new Date(parseInt(safeY, 10), parseInt(m, 10) - 1, parseInt(d, 10));
+                        let calcAge = '';
+                        if (!isNaN(birth.getTime())) {
+                          const today = new Date();
+                          let a = today.getFullYear() - birth.getFullYear();
+                          const mDiff = today.getMonth() - birth.getMonth();
+                          if (mDiff < 0 || (mDiff === 0 && today.getDate() < birth.getDate())) {
+                            a--;
+                          }
+                          calcAge = a >= 0 && a <= 120 ? a.toString() : '';
+                        }
+                        setFormData(prev => ({
+                          ...prev,
+                          birthDate: val,
+                          birthYear: safeY,
+                          birthMonth: String(parseInt(m, 10)),
+                          birthDay: String(parseInt(d, 10)),
+                          age: calcAge
+                        }));
+                      }}
+                      className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-medium text-xs sm:text-sm cursor-pointer"
+                      required
+                    />
                   </div>
 
                   {/* Age, Civil Status, Sex, Registered Voter */}
@@ -3721,7 +4490,7 @@ function StudentManagement() {
                         id="edit-age"
                         name="age"
                         readOnly
-                        placeholder="Auto"
+                        placeholder="Auto-computed"
                         value={formData.age || ''}
                         className="w-full px-3.5 py-2.5 bg-gray-100 border border-gray-200 rounded-xl outline-none font-bold text-emerald-950 text-xs sm:text-sm cursor-not-allowed"
                       />
@@ -4015,7 +4784,7 @@ function StudentManagement() {
                       </select>
                     </div>
                     <div>
-                      <label htmlFor="edit-department" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">NSTP Track / Department *</label>
+                      <label htmlFor="edit-department" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">NSTP Component *</label>
                       <select
                         id="edit-department"
                         name="department"
@@ -4024,7 +4793,7 @@ function StudentManagement() {
                         className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-bold text-xs sm:text-sm text-emerald-900 cursor-pointer"
                         required
                       >
-                        <option value="">Select Track *</option>
+                        <option value="">Select Component *</option>
                         <option value="CWTS">CWTS (Civic Welfare)</option>
                         <option value="LTS">LTS (Literacy Training)</option>
                         <option value="ROTC">ROTC (Military Science)</option>
@@ -4042,13 +4811,13 @@ function StudentManagement() {
                         disabled={!formData.department}
                         className="w-full px-3.5 py-2.5 bg-emerald-50/70 border border-emerald-300 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-bold text-xs sm:text-sm text-emerald-950 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        <option value="">{formData.department ? 'Unassigned' : 'Select Track First'}</option>
+                        <option value="">{formData.department ? 'Unassigned' : 'Select Component First'}</option>
                         {getAvailableSectionsForDept(formData.department).map((sec) => (
                           <option key={sec} value={sec}>{sec}</option>
                         ))}
                       </select>
                     </div>
-                    <div className="sm:col-span-2">
+                    <div>
                       <label htmlFor="edit-year-level" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Year Level *</label>
                       <select
                         id="edit-year-level"
@@ -4062,6 +4831,20 @@ function StudentManagement() {
                         <option value="2nd Year">2nd Year</option>
                         <option value="3rd Year">3rd Year</option>
                         <option value="4th Year">4th Year</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="edit-enrollment-type" className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Enrollment Type *</label>
+                      <select
+                        id="edit-enrollment-type"
+                        name="enrollment_type"
+                        value={formData.enrollment_type || 'Regular'}
+                        onChange={handleFormFieldChange}
+                        className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-medium text-xs sm:text-sm cursor-pointer"
+                        required
+                      >
+                        <option value="Regular">Regular</option>
+                        <option value="Cross Enrollment">Cross Enrollment</option>
                       </select>
                     </div>
                   </div>
@@ -4116,9 +4899,29 @@ function StudentManagement() {
                     <p className="text-[11px] text-slate-500 mb-3">
                       Update student 2x2 photo for official NSTP ID card generation and record verification (Puting background, may kwelyo, nakaharap nang maayos).
                     </p>
-                    
+
                     <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3.5">
-                      <div className="w-20 h-24 bg-white rounded-xl border-2 border-emerald-400 overflow-hidden flex items-center justify-center shrink-0 shadow-sm relative group">
+                      <div
+                        onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                        onDrop={(e) => {
+                          e.preventDefault(); e.stopPropagation();
+                          const file = e.dataTransfer?.files?.[0];
+                          if (file && file.type.startsWith('image/')) {
+                            const reader = new FileReader();
+                            reader.onload = async (ev) => {
+                              const compressed = await compressPhoto(ev.target.result);
+                              setFormData(prev => ({
+                                ...prev,
+                                id_photo_2x2: compressed,
+                                photo: compressed
+                              }));
+                            };
+                            reader.readAsDataURL(file);
+                          }
+                        }}
+                        className="w-20 h-24 bg-white rounded-xl border-2 border-emerald-400 overflow-hidden flex items-center justify-center shrink-0 shadow-sm relative group cursor-pointer"
+                        title="Drag and drop photo here or choose file"
+                      >
                         {formData.id_photo_2x2 || formData.photo ? (
                           <>
                             <img src={formData.id_photo_2x2 || formData.photo} alt="2x2 Preview" className="w-full h-full object-cover" />
@@ -4137,7 +4940,7 @@ function StudentManagement() {
                           </div>
                         )}
                       </div>
-                      
+
                       <div className="flex-1 flex flex-wrap items-center gap-2">
                         {/* Live Camera Button */}
                         <button
@@ -4197,29 +5000,33 @@ function StudentManagement() {
                       </div>
                     </div>
 
-                    {/* Registration Form (COR) Document Proof info in Edit Modal — Strictly Read-Only */}
-                    {(formData.registrationPhoto || formData.registration_photo) && (
-                      <div className="mt-3.5 pt-3 border-t border-emerald-200/80 flex items-center justify-between bg-emerald-100/60 p-3 rounded-xl">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <FileText className="w-4 h-4 text-emerald-800 shrink-0" />
-                          <div className="min-w-0">
-                            <span className="text-xs font-black text-emerald-950 block truncate">Certificate of Registration (COR)</span>
-                            <span className="text-[10px] text-emerald-700 font-medium block truncate">Submitted enrollment document • Permanent record</span>
+                    {/* Registration Form (COR) Document Proof info in Edit Modal — Strictly Read-Only (Only shown if genuine COR exists) */}
+                    {(() => {
+                      const reg = (formData.registrationPhoto || formData.registration_photo || '').trim();
+                      const photo2x2 = (formData.id_photo_2x2 || formData.photo || '').trim();
+                      if (!reg || (photo2x2 && reg === photo2x2)) return null;
+                      return (
+                        <div className="mt-3.5 pt-3 border-t border-emerald-200/80 flex items-center justify-between bg-emerald-100/60 p-3 rounded-xl">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <FileText className="w-4 h-4 text-emerald-800 shrink-0" />
+                            <div className="min-w-0">
+                              <span className="text-xs font-black text-emerald-950 block truncate">Certificate of Registration (COR)</span>
+                              <span className="text-[10px] text-emerald-700 font-medium block truncate">Submitted enrollment document • Permanent record</span>
+                            </div>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const isPdf = typeof reg === 'string' && reg.startsWith('data:application/pdf');
+                              setPhotoViewer({ url: reg, title: `${formData.name || 'Student'} - Certificate of Registration (COR)`, isPdf });
+                            }}
+                            className="text-[11px] font-bold text-emerald-900 hover:text-white hover:bg-emerald-800 bg-white px-3 py-1.5 rounded-lg border border-emerald-300 shadow-2xs transition-all cursor-pointer shrink-0 ml-2"
+                          >
+                            View COR Document
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const reg = formData.registrationPhoto || formData.registration_photo;
-                            const isPdf = typeof reg === 'string' && reg.startsWith('data:application/pdf');
-                            setPhotoViewer({ url: reg, title: `${formData.name || 'Student'} - Certificate of Registration (COR)`, isPdf });
-                          }}
-                          className="text-[11px] font-bold text-emerald-900 hover:text-white hover:bg-emerald-800 bg-white px-3 py-1.5 rounded-lg border border-emerald-300 shadow-2xs transition-all cursor-pointer shrink-0 ml-2"
-                        >
-                          View COR Document
-                        </button>
-                      </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -4289,7 +5096,7 @@ function StudentManagement() {
                     WebkitTransform: 'none'
                   }}
                 />
-                
+
                 {/* 2x2 Frame Overlay Guide */}
                 <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-4">
                   <div className="w-52 h-52 sm:w-64 sm:h-64 border-2 border-dashed border-amber-400/90 rounded-2xl relative shadow-[0_0_0_9999px_rgba(0,0,0,0.5)]" />
@@ -4336,11 +5143,11 @@ function StudentManagement() {
           const isPdf = typeof photoViewer === 'object' ? photoViewer.isPdf : (typeof viewerUrl === 'string' && viewerUrl.startsWith('data:application/pdf'));
 
           return (
-            <div 
+            <div
               className="fixed inset-0 bg-black/95 backdrop-blur-md z-[110] flex items-center justify-center p-2 sm:p-4 animate-fade-in"
               onClick={() => setPhotoViewer(null)}
             >
-              <div 
+              <div
                 className="bg-slate-900 border border-emerald-600/40 rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl p-3 sm:p-5 flex flex-col items-center max-h-[96vh]"
                 onClick={(e) => e.stopPropagation()}
               >
@@ -4359,10 +5166,10 @@ function StudentManagement() {
                   {isPdf ? (
                     <iframe src={viewerUrl} title={viewerTitle} className="w-full h-[70vh] rounded-xl" />
                   ) : (
-                    <img 
-                      src={viewerUrl} 
-                      alt={viewerTitle} 
-                      className="w-auto h-auto max-w-full max-h-[76vh] object-contain rounded-xl select-none" 
+                    <img
+                      src={viewerUrl}
+                      alt={viewerTitle}
+                      className="w-auto h-auto max-w-full max-h-[76vh] object-contain rounded-xl select-none"
                       style={{ touchAction: 'pinch-zoom' }}
                     />
                   )}
@@ -4412,18 +5219,13 @@ function StudentManagement() {
             <div className="bg-white rounded-3xl shadow-2xl border border-emerald-800/40 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200">
               {/* Header */}
               <div className="bg-gradient-to-r from-emerald-950 via-emerald-900 to-teal-950 text-white p-4 sm:p-5 flex items-center justify-between border-b border-emerald-800/60 shadow-md">
-                <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 bg-amber-400/20 rounded-2xl p-2 flex items-center justify-center border border-amber-400/40">
-                    <FileSpreadsheet className="w-6 h-6 text-amber-400" />
-                  </div>
-                  <div>
-                    <h3 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight">
-                      Export OSDS-NSTP Form B
-                    </h3>
-                    <p className="text-[11px] text-emerald-300 font-medium">
-                      Official Student Directory &amp; Enrollment List
-                    </p>
-                  </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight">
+                    Export OSDS-NSTP Form B
+                  </h3>
+                  <p className="text-[11px] text-emerald-300 font-medium">
+                    Official Student Directory &amp; Enrollment List
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -4537,18 +5339,13 @@ function StudentManagement() {
             <div className="bg-white rounded-3xl shadow-2xl border border-emerald-800/40 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200">
               {/* Header */}
               <div className="bg-gradient-to-r from-emerald-950 via-emerald-900 to-teal-950 text-white p-4 sm:p-5 flex items-center justify-between border-b border-emerald-800/60 shadow-md">
-                <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 bg-amber-400/20 rounded-2xl p-2 flex items-center justify-center border border-amber-400/40">
-                    <Award className="w-6 h-6 text-amber-400" />
-                  </div>
-                  <div>
-                    <h3 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight">
-                      Export OSDS-NSTP Form A
-                    </h3>
-                    <p className="text-[11px] text-emerald-300 font-medium">
-                      Summary Number of Enrollment and Graduates of NSTP
-                    </p>
-                  </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight">
+                    Export OSDS-NSTP Form A
+                  </h3>
+                  <p className="text-[11px] text-emerald-300 font-medium">
+                    Summary Number of Enrollment and Graduates of NSTP
+                  </p>
                 </div>
                 <button
                   type="button"

@@ -190,6 +190,15 @@ img, canvas, video {
   background: #64748b;
 }
 
+/* Hide scrollbar for Chrome, Safari and Opera, and Firefox/IE */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 /* CvSU Brand Colors */
 .cvsu-green {
   color: #166534;

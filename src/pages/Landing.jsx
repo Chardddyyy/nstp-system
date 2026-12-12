@@ -62,7 +62,7 @@ const FAQ_ITEMS = [
     a: "Students may freely choose based on their interests and career goals:\n• CWTS (Civic Welfare Training Service): Focuses on community health, environmental management, disaster risk reduction, and social welfare programs.\n• LTS (Literacy Training Service): Focuses on teaching literacy and numeracy to school children and out-of-school youth.\n• ROTC (Reserve Officers' Training Corps): Focuses on military discipline, leadership development, civil defense, and national defense preparedness."
   },
   {
-    q: "What activities are conducted under the ROTC Track?",
+    q: "What activities are conducted under the ROTC Component?",
     category: "ROTC",
     a: "ROTC training includes military drills and ceremonies, marksmanship and weapons familiarization, map reading, basic first aid and combat casualty care, military tactics, disaster response operations, and leadership development conducted every weekend."
   },
@@ -114,7 +114,7 @@ const FAQ_ITEMS = [
   {
     q: "Can I shift or transfer to another NSTP component between semesters?",
     category: "Policies",
-    a: "Under CHED guidelines, students must complete both NSTP 1 and NSTP 2 in the same component. Shifting to another track between semesters is strictly disallowed except under officially approved exceptional medical or administrative petitions."
+    a: "Under CHED guidelines, students must complete both NSTP 1 and NSTP 2 in the same component. Shifting to another component between semesters is strictly disallowed except under officially approved exceptional medical or administrative petitions."
   },
   {
     q: "What is the NSTP Serial Number and how is it issued?",
@@ -945,7 +945,7 @@ function Landing() {
               <Compass className="w-6 h-6" />
             </div>
             <div>
-              <p className="text-2xl sm:text-3xl font-black text-slate-900 leading-tight">3 Tracks</p>
+              <p className="text-2xl sm:text-3xl font-black text-slate-900 leading-tight">3 Components</p>
               <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mt-0.5">Component Choices</h4>
               <p className="text-xs text-slate-600 mt-2 leading-relaxed">
                 Choose between Civic Welfare (CWTS), Literacy (LTS), or Military Defense (ROTC).
@@ -1065,7 +1065,7 @@ function Landing() {
                 <span className="w-12 h-12 bg-emerald-700 text-white font-black text-lg rounded-2xl flex items-center justify-center mb-4 shadow-sm">
                   1
                 </span>
-                <h3 className="text-base sm:text-lg font-black text-emerald-950 mb-1.5">Select Component Track</h3>
+                <h3 className="text-base sm:text-lg font-black text-emerald-950 mb-1.5">Select NSTP Component</h3>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                   Choose between CWTS, LTS, or ROTC according to your career interest and personal advocacy.
                 </p>
@@ -1182,16 +1182,15 @@ function Landing() {
             <div className="p-1.5 sm:p-2 bg-slate-100/90 rounded-2xl sm:rounded-full border border-slate-200/90 shadow-inner max-w-4xl mx-auto">
               <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5">
                 {[
-                  { name: 'All', icon: Layers, count: FAQ_ITEMS.length },
-                  { name: 'Enrollment', icon: CheckCircle2, count: FAQ_ITEMS.filter(f => f.category === 'Enrollment').length },
-                  { name: 'CWTS', icon: Users, count: FAQ_ITEMS.filter(f => f.category === 'CWTS').length },
-                  { name: 'ROTC', icon: Shield, count: FAQ_ITEMS.filter(f => f.category === 'ROTC').length },
-                  { name: 'LTS', icon: BookOpen, count: FAQ_ITEMS.filter(f => f.category === 'LTS').length },
-                  { name: 'Academics', icon: GraduationCap, count: FAQ_ITEMS.filter(f => f.category === 'Academics').length },
-                  { name: 'Policies', icon: FileText, count: FAQ_ITEMS.filter(f => f.category === 'Policies').length }
+                  { name: 'All', count: FAQ_ITEMS.length },
+                  { name: 'Enrollment', count: FAQ_ITEMS.filter(f => f.category === 'Enrollment').length },
+                  { name: 'CWTS', count: FAQ_ITEMS.filter(f => f.category === 'CWTS').length },
+                  { name: 'ROTC', count: FAQ_ITEMS.filter(f => f.category === 'ROTC').length },
+                  { name: 'LTS', count: FAQ_ITEMS.filter(f => f.category === 'LTS').length },
+                  { name: 'Academics', count: FAQ_ITEMS.filter(f => f.category === 'Academics').length },
+                  { name: 'Policies', count: FAQ_ITEMS.filter(f => f.category === 'Policies').length }
                 ].map((cat) => {
                   const isActive = faqCategory === cat.name;
-                  const Icon = cat.icon;
                   return (
                     <button
                       key={cat.name}
@@ -1206,7 +1205,6 @@ function Landing() {
                           : 'bg-white text-slate-600 hover:text-emerald-900 hover:bg-emerald-50/60 border border-slate-200/80 hover:border-emerald-300/80 shadow-2xs hover:shadow-xs active:scale-95'
                       }`}
                     >
-                      <Icon className={`w-3.5 h-3.5 transition-colors shrink-0 ${isActive ? 'text-amber-300' : 'text-slate-400 group-hover:text-emerald-600'}`} />
                       <span>{cat.name}</span>
                       <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-black tracking-tight transition-colors ${
                         isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500 group-hover:bg-emerald-100 group-hover:text-emerald-800'

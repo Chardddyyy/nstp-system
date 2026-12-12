@@ -9,7 +9,7 @@ import {
   Users, FileText, MessageSquare,
   User, Calendar, Menu, Bell, CheckCircle, AlertCircle, Trash2, X, CheckSquare, Square, TrendingUp, MailOpen,
   Archive, History, FileCheck, RotateCcw, Camera, Shield, ClipboardList, QrCode,
-  BarChart3, GraduationCap, Layers, Award
+  BarChart3, GraduationCap, Layers, Award, HardDrive
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useState, useEffect, useMemo } from 'react';
@@ -1027,7 +1027,7 @@ function InstructorDashboard() {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5 sm:flex sm:items-center sm:gap-2 w-full sm:w-auto shrink-0">
+            <div className="grid grid-cols-2 sm:flex sm:items-center sm:gap-2 w-full sm:w-auto shrink-0 gap-1.5">
               <button
                 type="button"
                 onClick={() => setShowAttendanceScanner(true)}
@@ -1054,6 +1054,17 @@ function InstructorDashboard() {
                 <Award className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-200" />
                 <span>Input Grades</span>
               </button>
+
+              <a
+                href="https://drive.google.com/drive/u/3/folders/1guX6NbrH7GcB9xNOsSJxMMlVk4Ifulmv"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open Official Google Drive Repository"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 py-2 sm:py-2.5 bg-gradient-to-r from-emerald-950 to-teal-950 hover:from-emerald-900 text-emerald-100 hover:text-white font-bold text-[10.5px] sm:text-xs rounded-lg sm:rounded-xl shadow-xs active:scale-95 transition-all cursor-pointer border border-emerald-700/60 whitespace-nowrap"
+              >
+                <HardDrive className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
+                <span>Google Drive</span>
+              </a>
             </div>
           </div>
         )}

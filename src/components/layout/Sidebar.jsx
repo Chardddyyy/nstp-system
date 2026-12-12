@@ -305,61 +305,58 @@ export default function Sidebar({ open, onClose, onLogout, user, archiveMode = f
             </div>
           </button>
 
-          {/* Letter Formats — Locked in Archive Mode, accessible only in Current Batch */}
+          {/* Letter Formats — Open and accessible in both Current and Archive Mode */}
           <button
             type="button"
-            onClick={() => { if (!viewingArchive) go('/letter-formats'); }}
-            disabled={viewingArchive}
-            title={viewingArchive ? 'Letter Formats is locked in Archive Mode (Current Batch only)' : 'Letter Formats & Templates'}
-            className={viewingArchive ? lockedNavClass() : navClass('/letter-formats')}
+            onClick={() => go('/letter-formats')}
+            title="Letter Formats & Templates"
+            className={navClass('/letter-formats')}
           >
             <div className="flex items-center space-x-3">
               <FileCheck className="w-5 h-5" />
               <span>Letter Formats</span>
             </div>
             {viewingArchive && (
-              <span className="flex items-center gap-1 text-[9px] bg-rose-500/20 text-rose-300 px-2 py-0.5 rounded-md font-black border border-rose-500/30">
-                <Lock className="w-2.5 h-2.5" />
-                <span>Locked</span>
+              <span className="flex items-center gap-1 text-[9px] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-md font-black border border-amber-500/30">
+                <Archive className="w-2.5 h-2.5" />
+                <span>Archive</span>
               </span>
             )}
           </button>
 
-          {/* Google Drive — Admin Only (Direct link to Google Drive) — Locked in Archive Mode */}
-          {isAdmin && (
-            viewingArchive ? (
-              <button
-                type="button"
-                disabled
-                title="Google Drive is locked in Archive Mode (Current Batch only)"
-                className={lockedNavClass()}
-              >
-                <div className="flex items-center space-x-3">
-                  <HardDrive className="w-5 h-5" />
-                  <span>Google Drive</span>
-                </div>
-                <span className="flex items-center gap-1 text-[9px] bg-rose-500/20 text-rose-300 px-2 py-0.5 rounded-md font-black border border-rose-500/30">
-                  <Lock className="w-2.5 h-2.5" />
-                  <span>Locked</span>
-                </span>
-              </button>
-            ) : (
-              <a
-                href={GDRIVE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => {
-                  if (typeof onClose === 'function') onClose();
-                }}
-                title="Open Google Drive Repository"
-                className={navClass('/admin/google-drive')}
-              >
-                <div className="flex items-center space-x-3">
-                  <HardDrive className="w-5 h-5" />
-                  <span>Google Drive</span>
-                </div>
-              </a>
-            )
+          {/* Google Drive — Available for Admin and Instructors (Same shared official folder) — Locked in Archive Mode */}
+          {viewingArchive ? (
+            <button
+              type="button"
+              disabled
+              title="Google Drive is locked in Archive Mode (Current Batch only)"
+              className={lockedNavClass()}
+            >
+              <div className="flex items-center space-x-3">
+                <HardDrive className="w-5 h-5" />
+                <span>Google Drive</span>
+              </div>
+              <span className="flex items-center gap-1 text-[9px] bg-rose-500/20 text-rose-300 px-2 py-0.5 rounded-md font-black border border-rose-500/30">
+                <Lock className="w-2.5 h-2.5" />
+                <span>Locked</span>
+              </span>
+            </button>
+          ) : (
+            <a
+              href={GDRIVE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => {
+                if (typeof onClose === 'function') onClose();
+              }}
+              title="Open Google Drive Repository"
+              className={navClass('/google-drive')}
+            >
+              <div className="flex items-center space-x-3">
+                <HardDrive className="w-5 h-5" />
+                <span>Google Drive</span>
+              </div>
+            </a>
           )}
 
 

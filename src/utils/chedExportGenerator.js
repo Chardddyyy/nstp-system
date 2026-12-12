@@ -669,13 +669,13 @@ export async function generateChedFormAWorkbook(students = [], batchYear = '2024
   rosterSheet.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
 
   rosterSheet.mergeCells('A3:O3');
-  rosterSheet.getCell('A3').value = `Alphabetical Masterlist (Strictly A to Z by Surname) • Track: ${_deptFilter || 'All'} • Generated on ${new Date().toLocaleDateString()}`;
+  rosterSheet.getCell('A3').value = `Alphabetical Masterlist (Strictly A to Z by Surname) • Component: ${_deptFilter || 'All'} • Generated on ${new Date().toLocaleDateString()}`;
   rosterSheet.getCell('A3').font = { name: 'Arial', size: 9, italic: true };
   rosterSheet.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle' };
 
   const rosterHeaders = [
     'No.', 'Student ID', 'Surname', 'First Name', 'Middle Name',
-    'Track', 'Degree Program', 'Sex', 'NSTP Section', 'Contact Number',
+    'Component', 'Degree Program', 'Sex', 'NSTP Section', 'Contact Number',
     'Email Address', '1st Sem Grade', '2nd Sem Grade', 'Final Rating', 'Remarks / Status'
   ];
 
@@ -865,9 +865,9 @@ export async function downloadGradesSheetExcel({
 
   const headerRow = worksheet.getRow(5);
   if (isAnnualView) {
-    headerRow.values = ['No.', 'Student ID', 'Full Student Name', 'Track', 'Section', '1st Sem Grade', '2nd Sem Grade', 'Annual Final Rating', 'Remarks'];
+    headerRow.values = ['No.', 'Student ID', 'Full Student Name', 'Component', 'Section', '1st Sem Grade', '2nd Sem Grade', 'Annual Final Rating', 'Remarks'];
   } else {
-    headerRow.values = ['No.', 'Student ID', 'Full Student Name', 'Track', 'Section', 'Final Grade', 'Remarks', 'Status'];
+    headerRow.values = ['No.', 'Student ID', 'Full Student Name', 'Component', 'Section', 'Final Grade', 'Remarks', 'Status'];
   }
 
   headerRow.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FFFFFFFF' } };
@@ -955,7 +955,7 @@ export async function downloadAttendanceMatrixExcel({
   const activeDays = daysArray.length > 0 ? daysArray : Array.from({ length: 15 }, (_, i) => `Day ${i + 1}`);
 
   worksheet.mergeCells('A1:V1');
-  worksheet.getCell('A1').value = `OFFICIAL MASTER ATTENDANCE LEDGER (DAY 1 TO DAY 15) — ${selectedDept} TRACK`;
+  worksheet.getCell('A1').value = `OFFICIAL MASTER ATTENDANCE LEDGER (DAY 1 TO DAY 15) — ${selectedDept} COMPONENT`;
   worksheet.getCell('A1').font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FF064E3B' } };
   worksheet.getCell('A1').alignment = { horizontal: 'center' };
 
@@ -1049,7 +1049,7 @@ export async function downloadDailyAttendanceExcel({
   worksheet.getCell('A1').alignment = { horizontal: 'center' };
 
   const headerRow = worksheet.getRow(3);
-  headerRow.values = ['No.', 'Student Number', 'Full Student Name', 'Track', 'Section', 'Time In', 'Time Out', 'Status'];
+  headerRow.values = ['No.', 'Student Number', 'Full Student Name', 'Component', 'Section', 'Time In', 'Time Out', 'Status'];
   headerRow.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FFFFFFFF' } };
   headerRow.fill = {
     type: 'pattern',
@@ -1139,7 +1139,7 @@ export async function downloadAuditTrailExcel({
     'User Name',
     'Email Address',
     'Role',
-    'Department / Track',
+    'Department / Component',
     'Action Type',
     'Activity Details & Metadata',
     'IP Address'

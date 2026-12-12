@@ -2,6 +2,7 @@
 const mysql = require('../node_modules/mysql2/promise');
 const path = require('path');
 const fs = require('fs');
+const vm = require('vm');
 
 // Read PHILIPPINE_HOLIDAYS from src/data/philippineHolidays.js
 const holidaysPath = path.resolve(__dirname, '../../src/data/philippineHolidays.js');
@@ -14,8 +15,8 @@ if (!match) {
   process.exit(1);
 }
 
-// Evaluate cleanly
-const holidaysList = eval(match[1]);
+// Evaluate safely in isolated empty sandbox
+const holidaysList = vm.runInNewContext(`(${match[1]})`, Object.create(null));
 console.log(`Loaded ${holidaysList.length} total Philippine holidays (2012 - 2028).`);
 
 async function run() {

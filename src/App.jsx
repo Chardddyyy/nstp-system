@@ -2,7 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-route
 import { useState, useContext, useEffect, useRef, useCallback, useMemo, Suspense } from 'react';
 import { CheckCircle, AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
 import { AuthContext } from './context/AuthContext';
-import { authAPI, usersAPI, studentsAPI, reportsAPI, conversationsAPI, enrollmentsAPI, archivesAPI, calendarAPI, clearBatch, pingTelemetry, getPersistentVisitorId, DEFAULT_PAST_BATCHES } from './services/api';
+import { authAPI, usersAPI, studentsAPI, reportsAPI, conversationsAPI, enrollmentsAPI, archivesAPI, calendarAPI, letterTemplatesAPI, clearBatch, pingTelemetry, getPersistentVisitorId, DEFAULT_PAST_BATCHES } from './services/api';
 import { initSocket, disconnectSocket, getSocket } from './services/socket';
 
 // Direct Page Imports for Guaranteed 0-404 Deployments across all devices
@@ -2978,6 +2978,41 @@ function App() {
     setStudents(prev => prev.filter(s => s.id !== id));
   }
 
+  async function dropStudentFunc(id, dropData) {
+    const res = await studentsAPI.drop(id, dropData);
+    setStudents(prev => prev.map(s => {
+      if (s.id === id || String(s.id) === String(id) || (s.studentId && s.studentId === id)) {
+        return {
+          ...s,
+          status: 'Dropped',
+          drop_type: dropData?.drop_type || 'Official Drop',
+          drop_reason: dropData?.drop_reason || '',
+          dropped_at: new Date().toISOString()
+        };
+      }
+      return s;
+    }));
+    return res;
+  }
+
+  async function restoreStudentFunc(id) {
+    const res = await studentsAPI.restoreDrop(id);
+    setStudents(prev => prev.map(s => {
+      if (s.id === id || String(s.id) === String(id) || (s.studentId && s.studentId === id)) {
+        return {
+          ...s,
+          status: 'Active',
+          drop_type: null,
+          drop_reason: null,
+          dropped_at: null,
+          dropped_by: null
+        };
+      }
+      return s;
+    }));
+    return res;
+  }
+
   // ── Enrollment management ─────────────────────────────────────────────────────
 
   async function submitEnrollmentFunc(enrollment) {
@@ -3373,6 +3408,10 @@ function App() {
     await clearBatch();
     setStudents([]);
     setReports([]);
+    try {
+      const refreshed = await letterTemplatesAPI.getAll();
+      localStorage.setItem('nstp_letter_templates', JSON.stringify(refreshed));
+    } catch (_) {}
   }
 
   const userConversations = useMemo(() => getUserConversations(), [getUserConversations]);
@@ -3427,6 +3466,7 @@ function App() {
     archivedYears, currentBatch,
     viewingArchive, archiveViewData, setViewingArchive, setArchiveViewData,
     addStudent: addStudentFunc, updateStudent: updateStudentFunc, deleteStudent: deleteStudentFunc,
+    dropStudent: dropStudentFunc, restoreStudent: restoreStudentFunc,
     addReport: addReportFunc, updateReport: updateReportFunc, deleteReport: deleteReportFunc,
     submitReport: submitReportFunc, addReportComment: addReportCommentFunc,
     startConversation: startConversationFunc, createGroupChat: createGroupChatFunc,
@@ -3508,8 +3548,8 @@ function App() {
             <Route path="/chat" element={<ProtectedRoute allowedRoles={['admin', 'instructor']}><Chat /></ProtectedRoute>} />
             <Route path="/calendar" element={<ProtectedRoute allowedRoles={['admin', 'instructor']}><Calendar /></ProtectedRoute>} />
             <Route path="/letter-formats" element={<ProtectedRoute allowedRoles={['admin', 'instructor']}><LetterFormats /></ProtectedRoute>} />
-            <Route path="/admin/google-drive" element={<ProtectedRoute allowedRoles={['admin']}><GoogleDrive /></ProtectedRoute>} />
-            <Route path="/google-drive" element={<ProtectedRoute allowedRoles={['admin']}><Navigate to="/admin/google-drive" replace /></ProtectedRoute>} />
+            <Route path="/admin/google-drive" element={<ProtectedRoute allowedRoles={['admin', 'instructor']}><GoogleDrive /></ProtectedRoute>} />
+            <Route path="/google-drive" element={<ProtectedRoute allowedRoles={['admin', 'instructor']}><GoogleDrive /></ProtectedRoute>} />
             <Route path="/profile" element={<ProtectedRoute allowedRoles={['admin', 'instructor']}><Profile /></ProtectedRoute>} />
             <Route path="/settings" element={<ProtectedRoute allowedRoles={['admin', 'instructor']}><Navigate to="/profile" replace /></ProtectedRoute>} />
             <Route path="/archives" element={<ProtectedRoute allowedRoles={['admin', 'instructor']}><Navigate to={user?.role === 'admin' ? '/admin/dashboard' : '/instructor/dashboard'} replace /></ProtectedRoute>} />

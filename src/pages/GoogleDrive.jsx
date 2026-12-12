@@ -49,12 +49,12 @@ export default function GoogleDrive() {
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        navigate('/admin/dashboard');
+        navigate(user?.role === 'admin' ? '/admin/dashboard' : '/instructor/dashboard');
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [navigate]);
+  }, [navigate, user]);
 
   const handleOpenDrive = () => {
     window.open(GDRIVE_URL, '_blank', 'noopener,noreferrer');
@@ -151,7 +151,7 @@ export default function GoogleDrive() {
             <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
               <button
                 type="button"
-                onClick={() => navigate('/admin/dashboard')}
+                onClick={() => navigate(user?.role === 'admin' ? '/admin/dashboard' : '/instructor/dashboard')}
                 title="Close Google Drive and return to Dashboard (Esc)"
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-rose-600/90 hover:bg-rose-500 text-white rounded-xl text-xs font-black transition-all shadow-md cursor-pointer active:scale-95"
               >
@@ -160,7 +160,7 @@ export default function GoogleDrive() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/admin/dashboard')}
+                onClick={() => navigate(user?.role === 'admin' ? '/admin/dashboard' : '/instructor/dashboard')}
                 className="flex items-center gap-1.5 px-3 py-2 bg-emerald-800/80 hover:bg-emerald-700 text-emerald-100 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer active:scale-95"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />

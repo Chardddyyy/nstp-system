@@ -372,6 +372,7 @@ async function ensureAllCoreTables() {
       email VARCHAR(255),
       department ENUM('ROTC', 'CWTS', 'LTS') NOT NULL,
       status ENUM('Active', 'Inactive', 'Completed') DEFAULT 'Active',
+      enrollment_type VARCHAR(50) DEFAULT 'Regular',
       semester VARCHAR(50),
       schoolYear VARCHAR(50),
       course VARCHAR(100),
@@ -512,6 +513,7 @@ async function ensureAllCoreTables() {
       year_level VARCHAR(50) NOT NULL,
       section VARCHAR(50),
       department ENUM('ROTC', 'CWTS', 'LTS') NOT NULL,
+      enrollment_type VARCHAR(50) DEFAULT 'Regular',
       status ENUM('Pending', 'Approved', 'Rejected') DEFAULT 'Pending',
       contact_number VARCHAR(50),
       address TEXT,
@@ -657,6 +659,7 @@ async function ensureAllCoreTables() {
       file_data LONGTEXT NULL,
       created_by VARCHAR(255) NULL,
       created_by_id INT NULL,
+      created_by_role VARCHAR(50) DEFAULT 'admin',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       INDEX idx_letter_dept (department),
@@ -825,6 +828,12 @@ async function ensureNstpIdAndAttendanceTables() {
       await pool.execute("ALTER TABLE enrollments ADD COLUMN nstp_section VARCHAR(50) NULL");
     } catch (_) {}
     try {
+      await pool.execute("ALTER TABLE students ADD COLUMN enrollment_type VARCHAR(50) DEFAULT 'Regular'");
+    } catch (_) {}
+    try {
+      await pool.execute("ALTER TABLE enrollments ADD COLUMN enrollment_type VARCHAR(50) DEFAULT 'Regular'");
+    } catch (_) {}
+    try {
       await pool.execute("ALTER TABLE students ADD COLUMN id_photo_2x2 LONGTEXT NULL");
       await pool.execute("ALTER TABLE students ADD COLUMN reg_form LONGTEXT NULL");
       await pool.execute("ALTER TABLE enrollments ADD COLUMN id_photo_2x2 LONGTEXT NULL");
@@ -840,6 +849,16 @@ async function ensureNstpIdAndAttendanceTables() {
       }
     } catch (_) {}
     try { await pool.execute("ALTER TABLE reports MODIFY COLUMN batch_year VARCHAR(100) NULL"); } catch (_) {}
+    try { await pool.execute("ALTER TABLE students MODIFY COLUMN status VARCHAR(50) DEFAULT 'Active'"); } catch (_) {}
+    try { await pool.execute("ALTER TABLE enrollments MODIFY COLUMN status VARCHAR(50) DEFAULT 'Active'"); } catch (_) {}
+    try { await pool.execute("ALTER TABLE students ADD COLUMN drop_type VARCHAR(50) NULL"); } catch (_) {}
+    try { await pool.execute("ALTER TABLE students ADD COLUMN drop_reason TEXT NULL"); } catch (_) {}
+    try { await pool.execute("ALTER TABLE students ADD COLUMN dropped_at DATETIME NULL"); } catch (_) {}
+    try { await pool.execute("ALTER TABLE students ADD COLUMN dropped_by VARCHAR(100) NULL"); } catch (_) {}
+    try { await pool.execute("ALTER TABLE enrollments ADD COLUMN drop_type VARCHAR(50) NULL"); } catch (_) {}
+    try { await pool.execute("ALTER TABLE enrollments ADD COLUMN drop_reason TEXT NULL"); } catch (_) {}
+    try { await pool.execute("ALTER TABLE enrollments ADD COLUMN dropped_at DATETIME NULL"); } catch (_) {}
+    try { await pool.execute("ALTER TABLE enrollments ADD COLUMN dropped_by VARCHAR(100) NULL"); } catch (_) {}
   } catch (err) {
     console.warn('ensureNstpIdAndAttendanceTables notice:', err.message);
   }
@@ -1009,6 +1028,22 @@ async function restoreCorFromEnrollments() {
       )
       AND (e.id_photo_2x2 IS NOT NULL OR e.photo IS NOT NULL)
     `);
+
+    // 3. Clean up any invalid duplicate where registrationPhoto was mistakenly copied from 2x2 ID photo (e.g. students added by admin)
+    await pool.execute(`
+      UPDATE students 
+      SET registrationPhoto = NULL, registration_photo = NULL, reg_form = NULL 
+      WHERE (
+        (registrationPhoto IS NOT NULL AND (registrationPhoto = photo OR registrationPhoto = id_photo_2x2))
+        OR (registration_photo IS NOT NULL AND (registration_photo = photo OR registration_photo = id_photo_2x2))
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM enrollments e 
+        WHERE e.studentId = students.studentId 
+        AND (e.registration_photo IS NOT NULL OR e.reg_form IS NOT NULL)
+      )
+    `);
+
     console.log('[Auto-Heal] Successfully synced & verified students documents with original enrollment records.');
   } catch (err) {
     console.warn('[Auto-Heal Warning] Could not auto-sync COR documents from enrollments:', err.message);
@@ -1175,6 +1210,7 @@ async function ensureEnrollmentColumns() {
     'ALTER TABLE enrollments ADD COLUMN registeredVoter VARCHAR(20)',
     'ALTER TABLE enrollments ADD COLUMN ip_address VARCHAR(45) NULL',
     'ALTER TABLE enrollments ADD COLUMN user_agent TEXT NULL',
+    'ALTER TABLE enrollments ADD COLUMN enrollment_type VARCHAR(50) DEFAULT \'Regular\'',
     'ALTER TABLE enrollments ADD COLUMN is_flagged_regform BOOLEAN DEFAULT FALSE',
     'ALTER TABLE enrollments ADD COLUMN regform_flag_reason VARCHAR(255) NULL',
     'CREATE INDEX idx_enrollments_studentid ON enrollments (studentId)',
@@ -2700,7 +2736,8 @@ async function sendDigitalIdEmail(studentData, overrideEmail = null) {
   const uniqueSubject = `Official NSTP Digital ID: ${studentName} (${studentId}) [Ticket #${refId} • ${manilaTime}]`;
 
   const baseUrl = process.env.APP_URL || `http://localhost:${PORT || 3001}`;
-  const directPdfDownloadUrl = `${baseUrl}/api/students/${studentId}/download-id-pdf?name=${encodeURIComponent(studentName)}&dept=${encodeURIComponent(nstpDept)}&sec=${encodeURIComponent(section)}&serial=${encodeURIComponent(serialNo)}&sy=${encodeURIComponent(schoolYear)}`;
+  const pdfSig = crypto.createHmac('sha256', JWT_SECRET).update(String(studentId || '')).digest('hex').slice(0, 32);
+  const directPdfDownloadUrl = `${baseUrl}/api/students/${studentId}/download-id-pdf?name=${encodeURIComponent(studentName)}&dept=${encodeURIComponent(nstpDept)}&sec=${encodeURIComponent(section)}&serial=${encodeURIComponent(serialNo)}&sy=${encodeURIComponent(schoolYear)}&sig=${pdfSig}`;
   const directIdViewerUrl = `https://chardddyyy.github.io/nstp-system/#/digital-id?id=${encodeURIComponent(studentId)}&name=${encodeURIComponent(studentName)}&dept=${encodeURIComponent(nstpDept)}&sec=${encodeURIComponent(section)}&serial=${encodeURIComponent(serialNo)}&sy=${encodeURIComponent(schoolYear)}&contact=${encodeURIComponent(emergencyContact)}&phone=${encodeURIComponent(emergencyNumber)}&photo=${encodeURIComponent(photoSrc || '')}&qr=${encodeURIComponent(qrToken)}&download=pdf&print=1`;
   const isLocalHost = !process.env.APP_URL || baseUrl.includes('localhost') || baseUrl.includes('127.0.0.1');
   const primaryButtonUrl = isLocalHost ? directIdViewerUrl : directPdfDownloadUrl;
@@ -3093,10 +3130,35 @@ async function sendDigitalIdEmail(studentData, overrideEmail = null) {
   return { sent: false, error: 'Email service credentials not configured or unreachable' };
 }
 
-// ── Public Endpoint: Direct Instant PDF Download for Student ID Card ───────────
+// ── Signed / Authenticated Endpoint: Direct Instant PDF Download for Student ID Card ───
 const handleDownloadIdPdf = async (req, res) => {
   try {
     const studentId = req.params.id || req.query.id;
+    const sig = String(req.query.sig || '');
+    const authHeader = req.headers['authorization'] || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+    let authorized = false;
+    if (studentId && sig.length === 32) {
+      const expectedSig = crypto.createHmac('sha256', JWT_SECRET).update(String(studentId)).digest('hex').slice(0, 32);
+      try {
+        authorized = crypto.timingSafeEqual(Buffer.from(sig, 'utf8'), Buffer.from(expectedSig, 'utf8'));
+      } catch (_) {
+        authorized = false;
+      }
+    }
+    if (!authorized && bearerToken) {
+      try {
+        jwt.verify(bearerToken, JWT_SECRET);
+        authorized = true;
+      } catch (_) {
+        authorized = false;
+      }
+    }
+    if (!authorized) {
+      return res.status(401).json({ message: 'Authentication or valid signed download token required' });
+    }
+
     let studentData = null;
 
     if (studentId) {
@@ -3135,7 +3197,8 @@ const handleDownloadIdPdf = async (req, res) => {
     }
 
     const pdfBuffer = await generateStudentIdPdf(studentData);
-    const fileName = `NSTP_Official_ID_Card_${studentData.studentId || studentId || 'student'}.pdf`;
+    const safeId = String(studentData.studentId || studentId || 'student').replace(/[^a-zA-Z0-9_.-]/g, '_');
+    const fileName = `NSTP_Official_ID_Card_${safeId}.pdf`;
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
@@ -4299,7 +4362,8 @@ app.post('/api/students', authenticateToken, async (req, res) => {
       age, civilStatus, bloodType, height, weight, facebookAccount,
       emergencyName, emergencyContact, emergencyNumber,
       firstName, lastName, middleName, suffix, registeredVoter, isVoter,
-      street, municipality, province, registrationPhoto, registration_photo
+      street, municipality, province, registrationPhoto, registration_photo,
+      enrollment_type, enrollmentType
     } = req.body;
 
     // Validate required fields
@@ -4345,8 +4409,8 @@ app.post('/api/students', authenticateToken, async (req, res) => {
     const finalEmergency = n(emergencyContact) || n(emergencyName);
     const finalVoter = n(registeredVoter) || n(isVoter) || 'No';
     const finalIdPhoto = n(req.body.id_photo_2x2) || n(req.body.idPhoto2x2) || n(req.body.photo) || n(req.body.profilePicture);
-    const finalRegPhoto = n(registrationPhoto) || n(registration_photo) || finalIdPhoto;
-    const resolved2x2 = finalIdPhoto || finalRegPhoto;
+    const finalRegPhoto = n(registrationPhoto) || n(registration_photo) || null;
+    const resolved2x2 = finalIdPhoto || null;
     const finalNstpSection = n(req.body.nstp_section) || n(req.body.nstpSection) || null;
 
     if (finalNstpSection && department) {
@@ -4359,17 +4423,19 @@ app.post('/api/students', authenticateToken, async (req, res) => {
       }
     }
 
+    const finalEnrollmentType = (n(enrollment_type) || n(enrollmentType) || 'Regular').trim();
+
     const [result] = await pool.execute(
       `INSERT INTO students (
-        studentId, name, email, department, section, nstp_section, semester, schoolYear, program, year,
+        studentId, name, email, department, enrollment_type, section, nstp_section, semester, schoolYear, program, year,
         contactNumber, address, gender, birthDate, birthMonth, birthDay, birthYear,
         age, civilStatus, bloodType, height, weight, facebookAccount,
         emergencyContact, emergencyNumber,
         firstName, lastName, middleName, suffix, registeredVoter,
         street, municipality, province, registrationPhoto, registration_photo, photo, id_photo_2x2
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        studentId, finalName, n(email), department, finalSection, finalNstpSection, n(semester), n(schoolYear), n(program), finalYear,
+        studentId, finalName, n(email), department, finalEnrollmentType, finalSection, finalNstpSection, n(semester), n(schoolYear), n(program), finalYear,
         n(contactNumber), n(address), finalGender, safeBirthDate, n(birthMonth), n(birthDay), n(birthYear),
         n(age), n(civilStatus), n(bloodType), n(height), n(weight), n(facebookAccount),
         finalEmergency, n(emergencyNumber),
@@ -4511,8 +4577,11 @@ app.put('/api/students/:id', authenticateToken, async (req, res) => {
     const new2x2 = n(req.body.id_photo_2x2) || n(req.body.idPhoto2x2) || n(req.body.photo) || n(req.body.profilePicture);
     const finalPhoto = new2x2 !== null ? new2x2 : (current.id_photo_2x2 || current.photo || fallback2x2 || null);
 
-    // Registration Form (COR/COE): STRICTLY IMMUTABLE - Always preserved from student's original enrollment proof
-    const finalRegPhoto = fallbackReg || current.registrationPhoto || current.registration_photo || current.reg_form || null;
+    // Registration Form (COR/COE): STRICTLY IMMUTABLE - Always preserved from student's original enrollment proof if any
+    let finalRegPhoto = fallbackReg || current.registrationPhoto || current.registration_photo || current.reg_form || null;
+    if (finalRegPhoto && (finalRegPhoto === current.photo || finalRegPhoto === current.id_photo_2x2)) {
+      finalRegPhoto = fallbackReg || null;
+    }
     const finalNstpSection = n(req.body.nstp_section, n(req.body.nstpSection, current.nstp_section));
 
     if (finalNstpSection && finalDept) {
@@ -4551,9 +4620,11 @@ app.put('/api/students/:id', authenticateToken, async (req, res) => {
       }
     }
 
+    const finalEnrollmentType = n(req.body.enrollment_type, n(req.body.enrollmentType, current.enrollment_type || 'Regular'));
+
     await pool.execute(
       `UPDATE students SET
-         studentId = ?, name = ?, email = ?, department = ?, section = ?, nstp_section = ?, semester = ?, schoolYear = ?,
+         studentId = ?, name = ?, email = ?, department = ?, enrollment_type = ?, section = ?, nstp_section = ?, semester = ?, schoolYear = ?,
          program = ?, year = ?, contactNumber = ?, address = ?, gender = ?, birthDate = ?,
          birthMonth = ?, birthDay = ?, birthYear = ?, age = ?, civilStatus = ?, bloodType = ?,
          height = ?, weight = ?, facebookAccount = ?, emergencyContact = ?, emergencyNumber = ?,
@@ -4562,7 +4633,7 @@ app.put('/api/students/:id', authenticateToken, async (req, res) => {
          photo = ?, id_photo_2x2 = ?, nstp_serial_id = ?, qr_token = ?
        WHERE id = ? OR studentId = ?`,
       [
-        finalStudentId, finalName, finalEmail, finalDept, finalSection, finalNstpSection, finalSemester, finalSchoolYear,
+        finalStudentId, finalName, finalEmail, finalDept, finalEnrollmentType, finalSection, finalNstpSection, finalSemester, finalSchoolYear,
         finalProgram, finalYear, finalContact, finalAddress, finalGender, safeBirthDate,
         bm, bd, by, finalAge, finalCivilStatus, finalBloodType,
         finalHeight, finalWeight, finalFacebook, finalEmergency, finalEmergencyNumber,
@@ -4605,8 +4676,8 @@ app.put('/api/students/:id', authenticateToken, async (req, res) => {
   }
 });
 
-// Restore student COR/COE documents from original enrollment records
-app.post('/api/students/restore-cor', authenticateToken, async (req, res) => {
+// Restore student COR/COE documents from original enrollment records (admin only)
+app.post('/api/students/restore-cor', authenticateToken, requireAdmin, async (req, res) => {
   try {
     await restoreCorFromEnrollments();
     const [students] = await pool.execute('SELECT * FROM students ORDER BY created_at DESC');
@@ -4640,13 +4711,143 @@ app.delete('/api/students/:id', authenticateToken, async (req, res) => {
       deletedByAdminId: req.user.id
     });
     await pool.execute('DELETE FROM students WHERE id = ?', [id]);
+    if (s.studentId) {
+      try {
+        await pool.execute('DELETE FROM attendance_records WHERE student_id = ?', [s.studentId]);
+      } catch (_) {}
+    }
     auditLog('student_deleted', req.user.id, snapshot, req.ip || 'unknown');
-    res.json({ message: 'Student deleted' });
+    res.json({ message: 'Student deleted successfully' });
   } catch (error) {
     console.error('Delete student error:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
+
+// Drop student (Official or Unofficial)
+const handleDropStudent = async (req, res) => {
+  if (req.user.role !== 'admin' && req.user.role !== 'instructor') {
+    return res.status(403).json({ message: 'Unauthorized' });
+  }
+  try {
+    const { id } = req.params;
+    let { drop_type, drop_reason } = req.body;
+
+    const normalizedType = String(drop_type || '').toLowerCase().includes('unofficial')
+      ? 'Unofficial Drop'
+      : 'Official Drop';
+    const reasonText = (drop_reason || '').trim();
+    const droppedBy = req.user.name || req.user.email || 'Admin';
+
+    const [rows] = await pool.execute('SELECT * FROM students WHERE id = ?', [id]);
+    if (rows.length === 0) return res.status(404).json({ message: 'Student not found' });
+    const s = rows[0];
+
+    if (req.user.role !== 'admin' && s.department !== req.user.department) {
+      return res.status(403).json({ message: 'Instructors can only drop students within their assigned department' });
+    }
+
+    await pool.execute(
+      `UPDATE students 
+       SET status = 'Dropped', drop_type = ?, drop_reason = ?, dropped_at = NOW(), dropped_by = ? 
+       WHERE id = ?`,
+      [normalizedType, reasonText, droppedBy, id]
+    );
+
+    try {
+      if (s.studentId) {
+        await pool.execute(
+          `UPDATE enrollments 
+           SET status = 'Dropped', drop_type = ?, drop_reason = ?, dropped_at = NOW(), dropped_by = ? 
+           WHERE studentId = ?`,
+          [normalizedType, reasonText, droppedBy, s.studentId]
+        );
+      }
+    } catch (syncErr) {
+      console.warn('Failed to sync drop to enrollments:', syncErr.message);
+    }
+
+    auditLog('student_dropped', req.user.id, JSON.stringify({
+      studentId: s.studentId,
+      name: s.name,
+      department: s.department,
+      drop_type: normalizedType,
+      drop_reason: reasonText,
+      dropped_by: droppedBy
+    }), req.ip || 'unknown');
+
+    res.json({
+      success: true,
+      message: `Student marked as ${normalizedType}`,
+      student: {
+        id: s.id,
+        studentId: s.studentId,
+        name: s.name,
+        status: 'Dropped',
+        drop_type: normalizedType,
+        drop_reason: reasonText,
+        dropped_by: droppedBy
+      }
+    });
+  } catch (error) {
+    console.error('Drop student error:', error);
+    res.status(500).json({ message: 'Server error while dropping student: ' + error.message });
+  }
+};
+app.post('/api/students/:id/drop', authenticateToken, handleDropStudent);
+app.post('/students/:id/drop', authenticateToken, handleDropStudent);
+
+// Restore dropped student back to Active
+const handleRestoreDroppedStudent = async (req, res) => {
+  if (req.user.role !== 'admin' && req.user.role !== 'instructor') {
+    return res.status(403).json({ message: 'Unauthorized' });
+  }
+  try {
+    const { id } = req.params;
+    const [rows] = await pool.execute('SELECT * FROM students WHERE id = ?', [id]);
+    if (rows.length === 0) return res.status(404).json({ message: 'Student not found' });
+    const s = rows[0];
+
+    if (req.user.role !== 'admin' && s.department !== req.user.department) {
+      return res.status(403).json({ message: 'Instructors can only restore students within their assigned department' });
+    }
+
+    await pool.execute(
+      `UPDATE students 
+       SET status = 'Active', drop_type = NULL, drop_reason = NULL, dropped_at = NULL, dropped_by = NULL 
+       WHERE id = ?`,
+      [id]
+    );
+
+    try {
+      if (s.studentId) {
+        await pool.execute(
+          `UPDATE enrollments 
+           SET status = 'Active', drop_type = NULL, drop_reason = NULL, dropped_at = NULL, dropped_by = NULL 
+           WHERE studentId = ?`,
+          [s.studentId]
+        );
+      }
+    } catch (_) {}
+
+    auditLog('student_drop_restored', req.user.id, JSON.stringify({
+      studentId: s.studentId,
+      name: s.name,
+      restored_by: req.user.name || req.user.email
+    }), req.ip || 'unknown');
+
+    res.json({
+      success: true,
+      message: 'Student restored to Active status',
+      student: { id: s.id, studentId: s.studentId, status: 'Active' }
+    });
+  } catch (error) {
+    console.error('Restore dropped student error:', error);
+    res.status(500).json({ message: 'Server error while restoring student: ' + error.message });
+  }
+};
+app.post('/api/students/:id/restore-drop', authenticateToken, handleRestoreDroppedStudent);
+app.post('/students/:id/restore-drop', authenticateToken, handleRestoreDroppedStudent);
 
 // ── Batch Assign NSTP Section (Admin Only or Instructor for their track) ─────
 const handleBatchAssignSection = async (req, res) => {
@@ -4948,8 +5149,8 @@ app.get('/api/reports', authenticateToken, async (req, res) => {
   }
 });
 
-// Add report
-app.post('/api/reports', authenticateToken, async (req, res) => {
+// Add report (admin only)
+app.post('/api/reports', authenticateToken, requireAdmin, async (req, res) => {
   try {
     const { title, description, department, due_date } = req.body;
     
@@ -5049,7 +5250,7 @@ app.get('/api/calendar/events', async (req, res) => {
   }
 });
 
-app.post('/api/calendar/events', authenticateToken, async (req, res) => {
+app.post('/api/calendar/events', authenticateToken, requireAdmin, async (req, res) => {
   try {
     const { id, title, date, track, category, description } = req.body;
     if (!title || !date) {
@@ -6408,6 +6609,14 @@ app.post('/api/clear-batch', authenticateToken, requireAdmin, async (req, res) =
     await pool.execute('DELETE FROM report_submissions');
     await pool.execute('DELETE FROM reports');
     await pool.execute('DELETE FROM students');
+
+    // Retain only Admin letter templates for the new batch (they persist and repeat every batch).
+    // Instructor-uploaded templates belong to their specific batch; they are preserved in the archive snapshot.
+    await pool.execute(`
+      DELETE lt FROM letter_templates lt
+      LEFT JOIN users u ON lt.created_by_id = u.id
+      WHERE lt.created_by_role = 'instructor' OR u.role = 'instructor'
+    `).catch(() => {});
     auditLog(
       'students_batch_cleared',
       req.user.id,
@@ -6426,16 +6635,22 @@ app.post('/api/clear-batch', authenticateToken, requireAdmin, async (req, res) =
   }
 });
 
-// Get all enrollments
+// Get all enrollments (scoped by department for instructors)
 app.get('/api/enrollments', authenticateToken, async (req, res) => {
   await ensureEnrollmentColumns().catch(() => {});
   try {
-    const [enrollments] = await pool.execute(`
+    let query = `
       SELECT e.*, u.name as reviewed_by_name
       FROM enrollments e
       LEFT JOIN users u ON e.reviewed_by = u.id
-      ORDER BY e.submitted_at DESC
-    `);
+    `;
+    const params = [];
+    if (req.user.role === 'instructor' && req.user.department) {
+      query += ' WHERE UPPER(e.department) = UPPER(?)';
+      params.push(req.user.department);
+    }
+    query += ' ORDER BY e.submitted_at DESC';
+    const [enrollments] = await pool.execute(query, params);
     
     // Map database fields to frontend expected fields
     const mappedEnrollments = enrollments.map(e => ({
@@ -6491,68 +6706,170 @@ async function checkStudentEnrollmentConflict(studentId, email) {
   // 1. Check if already active in current active batch
   if (sid || cleanEmail) {
     const [active] = await pool.execute(
-      "SELECT id, studentId, name, department FROM students WHERE (studentId = ? OR (email = ? AND email != '')) AND (status IS NULL OR status != 'Inactive') LIMIT 1",
+      "SELECT id, studentId, email, name, department FROM students WHERE (studentId = ? OR (email = ? AND email != '')) AND (status IS NULL OR status != 'Inactive') LIMIT 1",
       [sid || '___none___', cleanEmail || '___none___']
     ).catch(() => [[]]);
     if (active && active.length > 0) {
-      return {
-        blocked: true,
-        reason: 'active_batch',
-        message: `Hindi na maaaring mag-enroll: Ang Student Number (${sid || cleanEmail}) ay opisyal nang naka-enroll sa kasalukuyang active batch (${active[0].department || 'NSTP'}).`
-      };
+      const row = active[0];
+      const rowSid = String(row.studentId || '').replace(/\D/g, '').trim();
+      const rowEmail = String(row.email || '').trim().toLowerCase();
+      const matchSid = sid && rowSid === sid;
+      const matchEmail = cleanEmail && rowEmail === cleanEmail;
+      const dept = row.department || 'NSTP';
+
+      if (matchSid && matchEmail) {
+        return {
+          blocked: true,
+          reason: 'active_batch',
+          conflictField: 'both',
+          message: `Hindi na maaaring mag-enroll: Ang Student Number (${sid}) at Email Address (${cleanEmail}) ay opisyal nang naka-enroll sa kasalukuyang active batch (${dept}).`
+        };
+      } else if (matchEmail) {
+        return {
+          blocked: true,
+          reason: 'active_batch',
+          conflictField: 'email',
+          message: `Hindi na maaaring mag-enroll: Ang Email Address (${cleanEmail}) ay opisyal nang nakatala sa kasalukuyang active batch (${dept}). Mangyaring gumamit ng ibang email address o makipag-ugnayan sa NSTP Office.`
+        };
+      } else {
+        return {
+          blocked: true,
+          reason: 'active_batch',
+          conflictField: 'studentId',
+          message: `Hindi na maaaring mag-enroll: Ang Student Number (${sid}) ay opisyal nang naka-enroll sa kasalukuyang active batch (${dept}).`
+        };
+      }
     }
   }
 
   // 2. Check if already pending review
   if (sid || cleanEmail) {
     const [pending] = await pool.execute(
-      "SELECT id, department FROM enrollments WHERE (studentId = ? OR (email = ? AND email != '')) AND status = 'Pending' LIMIT 1",
-      [sid || '___none___', cleanEmail || '___none___']
+      "SELECT id, studentId, student_id, email, department FROM enrollments WHERE (studentId = ? OR student_id = ? OR (email = ? AND email != '')) AND status = 'Pending' LIMIT 1",
+      [sid || '___none___', sid || '___none___', cleanEmail || '___none___']
     ).catch(() => [[]]);
     if (pending && pending.length > 0) {
-      return {
-        blocked: true,
-        reason: 'pending_enrollment',
-        message: `Ang Student Number (${sid || cleanEmail}) ay mayroon nang enrollment application na kasalukuyang sinusuri (Pending) ng NSTP Administrator.`
-      };
+      const row = pending[0];
+      const rowSid = String(row.studentId || row.student_id || '').replace(/\D/g, '').trim();
+      const rowEmail = String(row.email || '').trim().toLowerCase();
+      const matchSid = sid && rowSid === sid;
+      const matchEmail = cleanEmail && rowEmail === cleanEmail;
+
+      if (matchSid && matchEmail) {
+        return {
+          blocked: true,
+          reason: 'pending_enrollment',
+          conflictField: 'both',
+          message: `Ang Student Number (${sid}) at Email Address (${cleanEmail}) ay mayroon nang enrollment application na kasalukuyang sinusuri (Pending) ng NSTP Administrator.`
+        };
+      } else if (matchEmail) {
+        return {
+          blocked: true,
+          reason: 'pending_enrollment',
+          conflictField: 'email',
+          message: `Ang Email Address (${cleanEmail}) ay nagamit na sa isang enrollment application na kasalukuyang sinusuri (Pending). Mangyaring gumamit ng ibang email address.`
+        };
+      } else {
+        return {
+          blocked: true,
+          reason: 'pending_enrollment',
+          conflictField: 'studentId',
+          message: `Ang Student Number (${sid}) ay mayroon nang enrollment application na kasalukuyang sinusuri (Pending) ng NSTP Administrator.`
+        };
+      }
     }
   }
 
   // 3. Check if previous enrollment was already Approved
   if (sid || cleanEmail) {
     const [approved] = await pool.execute(
-      "SELECT id, department FROM enrollments WHERE (studentId = ? OR (email = ? AND email != '')) AND status = 'Approved' LIMIT 1",
-      [sid || '___none___', cleanEmail || '___none___']
+      "SELECT id, studentId, student_id, email, department FROM enrollments WHERE (studentId = ? OR student_id = ? OR (email = ? AND email != '')) AND status = 'Approved' LIMIT 1",
+      [sid || '___none___', sid || '___none___', cleanEmail || '___none___']
     ).catch(() => [[]]);
     if (approved && approved.length > 0) {
-      return {
-        blocked: true,
-        reason: 'approved_previous',
-        message: `Bawal mag-enroll: Ang Student Number (${sid || cleanEmail}) ay nakapag-enroll na at aprubado na sa sistema. Makipag-ugnayan sa NSTP Office kung kailangan ng assistance o special permission.`
-      };
+      const row = approved[0];
+      const rowSid = String(row.studentId || row.student_id || '').replace(/\D/g, '').trim();
+      const rowEmail = String(row.email || '').trim().toLowerCase();
+      const matchSid = sid && rowSid === sid;
+      const matchEmail = cleanEmail && rowEmail === cleanEmail;
+
+      if (matchSid && matchEmail) {
+        return {
+          blocked: true,
+          reason: 'approved_previous',
+          conflictField: 'both',
+          message: `Bawal mag-enroll: Ang Student Number (${sid}) at Email Address (${cleanEmail}) ay nakapag-enroll na at aprubado na sa sistema. Makipag-ugnayan sa NSTP Office kung kailangan ng assistance o special permission.`
+        };
+      } else if (matchEmail) {
+        return {
+          blocked: true,
+          reason: 'approved_previous',
+          conflictField: 'email',
+          message: `Bawal mag-enroll: Ang Email Address (${cleanEmail}) ay nakatala na sa isang aprubadong enrollment sa sistema. Mangyaring gumamit ng ibang email address o makipag-ugnayan sa NSTP Office.`
+        };
+      } else {
+        return {
+          blocked: true,
+          reason: 'approved_previous',
+          conflictField: 'studentId',
+          message: `Bawal mag-enroll: Ang Student Number (${sid}) ay nakapag-enroll na at aprubado na sa sistema. Makipag-ugnayan sa NSTP Office kung kailangan ng assistance o special permission.`
+        };
+      }
     }
   }
 
   // 4. Check if student exists in archived_years (past academic years / archives)
   if (sid || cleanEmail) {
-    const sidQuery = sid ? `%"studentId":"${sid}"%` : '___none___';
-    const sidQuerySpace = sid ? `%"studentId": "${sid}"%` : '___none___';
-    const emailQuery = cleanEmail ? `%"email":"${cleanEmail}"%` : '___none___';
-    const emailQuerySpace = cleanEmail ? `%"email": "${cleanEmail}"%` : '___none___';
+    let matchArchiveSid = false;
+    let matchArchiveEmail = false;
+    let archiveYear = '';
 
-    const [archived] = await pool.execute(
-      `SELECT year FROM archived_years 
-       WHERE data LIKE ? OR data LIKE ? OR data LIKE ? OR data LIKE ?
-       LIMIT 1`,
-      [sidQuery, sidQuerySpace, emailQuery, emailQuerySpace]
-    ).catch(() => [[]]);
+    if (sid) {
+      const sidQuery = `%"studentId":"${sid}"%`;
+      const sidQuerySpace = `%"studentId": "${sid}"%`;
+      const [archSid] = await pool.execute(
+        `SELECT year FROM archived_years WHERE data LIKE ? OR data LIKE ? LIMIT 1`,
+        [sidQuery, sidQuerySpace]
+      ).catch(() => [[]]);
+      if (archSid && archSid.length > 0) {
+        matchArchiveSid = true;
+        archiveYear = archSid[0].year || 'nakaraang batch';
+      }
+    }
 
-    if (archived && archived.length > 0) {
-      const pastBatch = archived[0].year || 'nakaraang batch';
+    if (cleanEmail) {
+      const emailQuery = `%"email":"${cleanEmail}"%`;
+      const emailQuerySpace = `%"email": "${cleanEmail}"%`;
+      const [archEmail] = await pool.execute(
+        `SELECT year FROM archived_years WHERE data LIKE ? OR data LIKE ? LIMIT 1`,
+        [emailQuery, emailQuerySpace]
+      ).catch(() => [[]]);
+      if (archEmail && archEmail.length > 0) {
+        matchArchiveEmail = true;
+        archiveYear = archiveYear || (archEmail[0].year || 'nakaraang batch');
+      }
+    }
+
+    if (matchArchiveSid && matchArchiveEmail) {
       return {
         blocked: true,
         reason: 'archived_past_batch',
-        message: `Bawal mag-enroll: Ang Student Number (${sid || cleanEmail}) ay nakatala nang nakapag-enroll sa nakaraang academic year / archive batch (${pastBatch}). Makipag-ugnayan sa NSTP Office o Coordinator kung kailangan ng assistance o special retake.`
+        conflictField: 'both',
+        message: `Bawal mag-enroll: Ang Student Number (${sid}) at Email Address (${cleanEmail}) ay nakatala nang nakapag-enroll sa nakaraang academic year / archive batch (${archiveYear}). Makipag-ugnayan sa NSTP Office o Coordinator kung kailangan ng assistance o special retake.`
+      };
+    } else if (matchArchiveEmail) {
+      return {
+        blocked: true,
+        reason: 'archived_past_batch',
+        conflictField: 'email',
+        message: `Bawal mag-enroll: Ang Email Address (${cleanEmail}) ay nakatala nang nagamit sa nakaraang academic year / archive batch (${archiveYear}). Mangyaring gumamit ng ibang email address o makipag-ugnayan sa NSTP Office.`
+      };
+    } else if (matchArchiveSid) {
+      return {
+        blocked: true,
+        reason: 'archived_past_batch',
+        conflictField: 'studentId',
+        message: `Bawal mag-enroll: Ang Student Number (${sid}) ay nakatala nang nakapag-enroll sa nakaraang academic year / archive batch (${archiveYear}). Makipag-ugnayan sa NSTP Office o Coordinator kung kailangan ng assistance o special retake.`
       };
     }
   }
@@ -6566,7 +6883,12 @@ app.get('/api/enrollments/check-eligibility', async (req, res) => {
     const { studentId, email } = req.query;
     const conflict = await checkStudentEnrollmentConflict(studentId, email);
     if (conflict.blocked) {
-      return res.status(200).json({ eligible: false, message: conflict.message, reason: conflict.reason });
+      return res.status(200).json({
+        eligible: false,
+        message: conflict.message,
+        reason: conflict.reason,
+        conflictField: conflict.conflictField || 'both'
+      });
     }
     return res.status(200).json({ eligible: true });
   } catch (error) {
@@ -6638,7 +6960,11 @@ app.post('/api/enrollments', enrollmentLimiter, async (req, res) => {
     // Comprehensive Prior-Enrollment Protection (Blocks students in Active Batch, Archive, or Previous Enrollments)
     const conflict = await checkStudentEnrollmentConflict(sid, body.email);
     if (conflict.blocked) {
-      return res.status(409).json({ message: conflict.message, reason: conflict.reason });
+      return res.status(409).json({
+        message: conflict.message,
+        reason: conflict.reason,
+        conflictField: conflict.conflictField || 'both'
+      });
     }
     // ──────────────────────────────────────────────────────────────────────
 
@@ -6749,18 +7075,20 @@ app.post('/api/enrollments', enrollmentLimiter, async (req, res) => {
     }
     const photo = registrationPhoto || null;
 
+    const finalEnrollmentType = String(body.enrollment_type || body.enrollmentType || 'Regular').trim();
+
     let insertId = await enqueueEnrollmentTask(async () => {
       try {
         const [result] = await pool.execute(
           `INSERT INTO enrollments
-           (student_name, firstName, lastName, middleName, suffix, email, department, studentId, contactNumber,
+           (student_name, firstName, lastName, middleName, suffix, email, department, enrollment_type, studentId, contactNumber,
             birthDate, birthMonth, birthDay, birthYear, age, civilStatus,
             gender, height, weight, facebookAccount, bloodType, address,
             street, municipality, province,
             program, section, yearLevel, emergencyContact, emergencyNumber, status, registration_photo, id_photo_2x2, photo, reg_form, registeredVoter, ip_address, user_agent)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
-            name || null, firstName, lastName, middleName || null, suffix || null, String(email).trim(), nstpComponent || 'CWTS', sid, contactDigits,
+            name || null, firstName, lastName, middleName || null, suffix || null, String(email).trim(), nstpComponent || 'CWTS', finalEnrollmentType, sid, contactDigits,
             finalBirthDate, birthMonth || null, birthDay || null, birthYear || null, age || null, civilStatus || null,
             finalGender || null, height || null, weight || null, facebookAccount || null, bloodType || null, finalAddress || null,
             street || null, municipality || null, province || null,
@@ -6771,15 +7099,28 @@ app.post('/api/enrollments', enrollmentLimiter, async (req, res) => {
       } catch (insertErr) {
         console.warn('Full enrollment insert warning:', insertErr.message);
         if (insertErr.code === 'ER_DUP_ENTRY' || insertErr.errno === 1062) {
-          const err = new Error('An enrollment record with this Student ID or Email already exists.');
+          const errMsg = String(insertErr.message || '').toLowerCase();
+          const isEmail = errMsg.includes('email');
+          const isSid = errMsg.includes('studentid') || errMsg.includes('student_id');
+          let msg = 'An enrollment record with this Student ID or Email already exists.';
+          let cField = 'both';
+          if (isEmail && !isSid) {
+            msg = `The email address "${String(email).trim()}" is already registered. Please use another email address.`;
+            cField = 'email';
+          } else if (isSid && !isEmail) {
+            msg = `The Student ID "${sid}" is already registered in the system.`;
+            cField = 'studentId';
+          }
+          const err = new Error(msg);
           err.status = 409;
+          err.conflictField = cField;
           throw err;
         }
         // Self-healing fallback insert with core columns
         const [fbResult] = await pool.execute(
-          `INSERT INTO enrollments (student_name, firstName, lastName, middleName, suffix, email, department, studentId, contactNumber, program, section, yearLevel, status, registration_photo, id_photo_2x2, photo)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?)`,
-          [name || `${lastName}, ${firstName}`, firstName, lastName, middleName || null, suffix || null, email, nstpComponent || 'CWTS', studentId, contactNumber, program, section, yearLevel, finalRegPhoto, resolved2x2, resolved2x2]
+          `INSERT INTO enrollments (student_name, firstName, lastName, middleName, suffix, email, department, enrollment_type, studentId, contactNumber, program, section, yearLevel, status, registration_photo, id_photo_2x2, photo)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?)`,
+          [name || `${lastName}, ${firstName}`, firstName, lastName, middleName || null, suffix || null, email, nstpComponent || 'CWTS', finalEnrollmentType, studentId, contactNumber, program, section, yearLevel, finalRegPhoto, resolved2x2, resolved2x2]
         );
         return fbResult.insertId;
       }
@@ -6798,6 +7139,8 @@ app.post('/api/enrollments', enrollmentLimiter, async (req, res) => {
       email: String(email).trim(),
       department: nstpComponent || 'CWTS',
       nstpComponent: nstpComponent || 'CWTS',
+      enrollment_type: finalEnrollmentType,
+      enrollmentType: finalEnrollmentType,
       studentId: sid,
       contactNumber: contactDigits,
       program,
@@ -6838,7 +7181,10 @@ app.post('/api/enrollments', enrollmentLimiter, async (req, res) => {
   } catch (error) {
     console.error('Submit enrollment error:', error);
     if (error.status === 409 || error.code === 'ER_DUP_ENTRY' || error.errno === 1062) {
-      return res.status(409).json({ message: 'An enrollment record with this Student ID or Email already exists.' });
+      return res.status(409).json({
+        message: error.message || 'An enrollment record with this Student ID or Email already exists.',
+        conflictField: error.conflictField || 'both'
+      });
     }
     if (error.code === 'ENOTFOUND' || (error.message && error.message.includes('ENOTFOUND'))) {
       return res.status(503).json({
@@ -6974,10 +7320,11 @@ app.put('/api/enrollments/:id', authenticateToken, async (req, res) => {
               const resolvedNstpSec = (designatedSection && ['ROTC', 'CWTS', 'LTS'].some(t => designatedSection.toUpperCase().startsWith(t)))
                 ? designatedSection
                 : (enrollment.nstp_section || defaultNstpSec);
+              const enrollType = enrollment.enrollment_type || enrollment.enrollmentType || 'Regular';
 
               await pool.execute(
                 `INSERT INTO students (
-                  studentId, name, email, department, status,
+                  studentId, name, email, department, enrollment_type, status,
                   section, nstp_section, year, program, address, contactNumber,
                   gender, birthDate, birthMonth, birthDay, birthYear,
                   age, civilStatus, height, weight,
@@ -6985,12 +7332,13 @@ app.put('/api/enrollments/:id', authenticateToken, async (req, res) => {
                   street, municipality, province,
                   firstName, lastName, middleName, suffix, registeredVoter,
                   registrationPhoto, registration_photo, photo, id_photo_2x2
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
                   studentIdVal,
                   fullName,
                   emailVal,
                   dept,
+                  enrollType,
                   'Active',
                   finalSection,
                   resolvedNstpSec,
@@ -7893,7 +8241,7 @@ app.post('/api/attendance/override', authenticateToken, async (req, res) => {
 app.get('/api/letter-templates', async (req, res) => {
   try {
     const [rows] = await pool.query(
-      'SELECT id, title, department, description, file_name, file_type, file_size, file_data, created_by, created_at, updated_at FROM letter_templates ORDER BY created_at DESC'
+      'SELECT id, title, department, description, file_name, file_type, file_size, file_data, created_by, created_by_id, created_by_role, created_at, updated_at FROM letter_templates ORDER BY created_at DESC'
     );
     const formatted = rows.map(r => ({
       id: String(r.id),
@@ -7907,6 +8255,8 @@ app.get('/api/letter-templates', async (req, res) => {
         data: r.file_data
       } : null,
       createdBy: r.created_by,
+      createdById: r.created_by_id,
+      createdByRole: r.created_by_role || (r.created_by_id === 1 || r.created_by === 'Admin' || r.created_by === 'NSTP Administrator' ? 'admin' : 'instructor'),
       createdAt: r.created_at,
       updatedAt: r.updated_at
     }));
@@ -7934,14 +8284,15 @@ app.post('/api/letter-templates', authenticateToken, async (req, res) => {
 
     const templateId = String(id || Date.now());
     const authorName = createdBy || req.user.name || (req.user.role === 'instructor' ? `${targetDept} Instructor` : 'Admin');
+    const authorRole = req.user.role === 'instructor' ? 'instructor' : 'admin';
     const fileName = file?.name || null;
     const fileType = file?.type || null;
     const fileSize = file?.size || null;
     const fileData = file?.data || null;
 
     await pool.query(
-      `INSERT INTO letter_templates (id, title, department, description, file_name, file_type, file_size, file_data, created_by, created_by_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+      `INSERT INTO letter_templates (id, title, department, description, file_name, file_type, file_size, file_data, created_by, created_by_id, created_by_role, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
        ON DUPLICATE KEY UPDATE
          title = VALUES(title),
          department = VALUES(department),
@@ -7950,8 +8301,9 @@ app.post('/api/letter-templates', authenticateToken, async (req, res) => {
          file_type = VALUES(file_type),
          file_size = VALUES(file_size),
          file_data = VALUES(file_data),
+         created_by_role = VALUES(created_by_role),
          updated_at = NOW()`,
-      [templateId, title.trim(), targetDept, (description || '').trim(), fileName, fileType, fileSize, fileData, authorName, req.user.id]
+      [templateId, title.trim(), targetDept, (description || '').trim(), fileName, fileType, fileSize, fileData, authorName, req.user.id, authorRole]
     );
 
     auditLog('letter_template_created', req.user.id, `Added ${targetDept} letter format: "${title.trim()}"${fileName ? ` (${fileName})` : ''}`, req.ip);
@@ -7963,6 +8315,7 @@ app.post('/api/letter-templates', authenticateToken, async (req, res) => {
       description: (description || '').trim(),
       file: file || null,
       createdBy: authorName,
+      createdByRole: authorRole,
       createdAt: new Date().toISOString()
     });
   } catch (err) {
@@ -8224,8 +8577,35 @@ app.post('/api/archives', authenticateToken, requireAdmin, async (req, res) => {
     ).catch(() => [[]]);
     const reportData = reportDataRaw;
 
-    // Snapshot letter templates
-    const letterData = Array.isArray(letterTemplates) ? letterTemplates : [];
+    // Snapshot letter templates: preserve all templates active during this batch (both admin & instructor templates)
+    let letterData = [];
+    if (Array.isArray(letterTemplates) && letterTemplates.length > 0) {
+      letterData = letterTemplates;
+    } else {
+      const [lettersForArchive] = await pool.query(
+        `SELECT lt.id, lt.title, lt.department, lt.description, lt.file_name, lt.file_type, lt.file_size, lt.file_data, 
+                lt.created_by, lt.created_by_id, lt.created_by_role, lt.created_at, lt.updated_at
+         FROM letter_templates lt
+         ORDER BY lt.created_at DESC`
+      ).catch(() => [[]]);
+      letterData = (lettersForArchive || []).map(r => ({
+        id: String(r.id),
+        title: r.title,
+        department: r.department,
+        description: r.description,
+        file: r.file_data ? {
+          name: r.file_name,
+          type: r.file_type,
+          size: r.file_size,
+          data: r.file_data
+        } : null,
+        createdBy: r.created_by,
+        createdById: r.created_by_id,
+        createdByRole: r.created_by_role || (r.created_by_id === 1 || r.created_by === 'Admin' || r.created_by === 'NSTP Administrator' ? 'admin' : 'instructor'),
+        createdAt: r.created_at,
+        updatedAt: r.updated_at
+      }));
+    }
 
     // Snapshot calendar events + automatic Philippine holidays for the semester
     const [calendarEventsRaw] = await pool.query('SELECT * FROM calendar_events ORDER BY date ASC').catch(() => [[]]);

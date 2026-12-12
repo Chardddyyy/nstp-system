@@ -37,6 +37,8 @@ function Reports() {
   const [reportToDelete, setReportToDelete] = useState(null);
   const [newComment, setNewComment] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isDraggingRef, setIsDraggingRef] = useState(false);
+  const [isDraggingSub, setIsDraggingSub] = useState(false);
 
   // Deep-link from notification
   useEffect(() => {
@@ -240,25 +242,43 @@ function Reports() {
   };
 
   // Handle file selection for admin reference
-  const handleReferenceFileChange = (e) => {
-    const file = e.target.files[0];
+  const processReferenceFile = (file) => {
     if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      showToast('File size exceeds 25MB limit.', 'warning');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (evt) => {
       setCreateForm(prev => ({ ...prev, referenceFile: { name: file.name, size: file.size, type: file.type, data: evt.target.result } }));
+      showToast(`Selected reference: ${file.name}`, 'success');
     };
     reader.readAsDataURL(file);
   };
 
+  const handleReferenceFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (file) processReferenceFile(file);
+  };
+
   // Handle file selection for instructor submission — read as base64 so it can be saved
-  const handleAttachmentChange = (e) => {
-    const file = e.target.files[0];
+  const processSubmitAttachment = (file) => {
     if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      showToast('File size exceeds 25MB limit.', 'warning');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (evt) => {
       setSubmitForm(prev => ({ ...prev, attachment: { name: file.name, size: file.size, type: file.type, data: evt.target.result } }));
+      showToast(`Attached file: ${file.name}`, 'success');
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleAttachmentChange = (e) => {
+    const file = e.target.files?.[0];
+    if (file) processSubmitAttachment(file);
   };
 
   // Add comment/reply
@@ -801,37 +821,55 @@ function Reports() {
                     className="hidden"
                     accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,image/*,.png,.jpg,.jpeg,.webp,.gif"
                   />
-                  <div className="flex items-center space-x-3 flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-95"
-                    >
-                      <Upload className="w-4 h-4 text-emerald-700" />
-                      <span>{createForm.referenceFile ? 'Change Reference File / Picture' : 'Upload Reference File / Picture'}</span>
-                    </button>
-                    {createForm.referenceFile && (
-                      <div className="flex items-center gap-2 bg-emerald-100/70 border border-emerald-200 px-3 py-1.5 rounded-xl text-emerald-950 font-bold text-xs">
-                        {createForm.referenceFile.type && createForm.referenceFile.type.startsWith('image/') ? (
-                          <img
-                            src={createForm.referenceFile.data}
-                            alt="Reference Preview"
-                            className="w-5 h-5 rounded object-cover border border-emerald-300 shrink-0"
-                          />
-                        ) : (
-                          <File className="w-4 h-4 text-emerald-700 shrink-0" />
-                        )}
-                        <span className="truncate max-w-[200px]">{createForm.referenceFile.name}</span>
-                        <button
-                          type="button"
-                          onClick={() => setCreateForm({ ...createForm, referenceFile: null })}
-                          className="text-emerald-700 hover:text-red-600 ml-1 cursor-pointer"
-                          title="Remove file"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
+                  <div
+                    onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsDraggingRef(true); }}
+                    onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsDraggingRef(false); }}
+                    onDrop={(e) => {
+                      e.preventDefault(); e.stopPropagation(); setIsDraggingRef(false);
+                      const file = e.dataTransfer?.files?.[0];
+                      if (file) processReferenceFile(file);
+                    }}
+                    className={`border-2 border-dashed rounded-xl p-3.5 transition-all ${
+                      isDraggingRef
+                        ? 'border-emerald-600 bg-emerald-100/90 ring-4 ring-emerald-500/20 scale-[1.01]'
+                        : 'border-emerald-200 hover:border-emerald-400 bg-emerald-50/30'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-3 flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-95"
+                      >
+                        <Upload className="w-4 h-4 text-emerald-700" />
+                        <span>{createForm.referenceFile ? 'Change Reference File / Picture' : 'Upload Reference File / Picture'}</span>
+                      </button>
+                      <span className="text-[11px] text-emerald-800/80 font-medium">
+                        {isDraggingRef ? 'Drop file here to upload' : 'or drag & drop file here'}
+                      </span>
+                      {createForm.referenceFile && (
+                        <div className="flex items-center gap-2 bg-emerald-100/70 border border-emerald-200 px-3 py-1.5 rounded-xl text-emerald-950 font-bold text-xs">
+                          {createForm.referenceFile.type && createForm.referenceFile.type.startsWith('image/') ? (
+                            <img
+                              src={createForm.referenceFile.data}
+                              alt="Reference Preview"
+                              className="w-5 h-5 rounded object-cover border border-emerald-300 shrink-0"
+                            />
+                          ) : (
+                            <File className="w-4 h-4 text-emerald-700 shrink-0" />
+                          )}
+                          <span className="truncate max-w-[200px]">{createForm.referenceFile.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => setCreateForm({ ...createForm, referenceFile: null })}
+                            className="text-emerald-700 hover:text-red-600 ml-1 cursor-pointer"
+                            title="Remove file"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                   <p className="text-[11px] text-gray-500 mt-1.5">Attach optional reference document or photo/picture (PDF, Word, Excel, Images/Photos, PowerPoint)</p>
                 </div>
@@ -895,28 +933,47 @@ function Reports() {
                     className="hidden"
                     accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png"
                   />
-                  <div className="flex items-center space-x-2">
-                    <button type="button"
-
-                      onClick={() => submitFileRef.current?.click()}
-                      className="flex items-center space-x-2 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
-                    >
-                      <Upload className="w-5 h-5 text-gray-500" />
-                      <span className="text-sm text-gray-700">Attach File</span>
-                    </button>
-                    {submitForm.attachment && (
-                      <div className="flex items-center space-x-2 bg-green-50 px-3 py-1 rounded-lg">
-                        <File className="w-4 h-4 text-green-600" />
-                        <span className="text-sm text-green-700 truncate max-w-[200px]">{submitForm.attachment.name}</span>
-                        <button type="button"
-
-                          onClick={() => setSubmitForm({ ...submitForm, attachment: null })}
-                          className="text-green-600 hover:text-green-800"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    )}
+                  <div
+                    onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsDraggingSub(true); }}
+                    onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsDraggingSub(false); }}
+                    onDrop={(e) => {
+                      e.preventDefault(); e.stopPropagation(); setIsDraggingSub(false);
+                      const file = e.dataTransfer?.files?.[0];
+                      if (file) processSubmitAttachment(file);
+                    }}
+                    className={`border-2 border-dashed rounded-xl p-3 transition-all ${
+                      isDraggingSub
+                        ? 'border-emerald-600 bg-emerald-50 ring-4 ring-emerald-500/20 scale-[1.01]'
+                        : 'border-gray-200 hover:border-gray-400 bg-gray-50/50'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-2 flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => submitFileRef.current?.click()}
+                        className="flex items-center space-x-2 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-100 bg-white transition-colors cursor-pointer"
+                      >
+                        <Upload className="w-4 h-4 text-gray-500" />
+                        <span className="text-xs font-bold text-gray-700">{submitForm.attachment ? 'Change File' : 'Attach File'}</span>
+                      </button>
+                      <span className="text-xs text-gray-500 font-medium">
+                        {isDraggingSub ? 'Drop file here to upload' : 'or drag & drop file here'}
+                      </span>
+                      {submitForm.attachment && (
+                        <div className="flex items-center space-x-2 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg">
+                          <File className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span className="text-xs text-emerald-700 font-bold truncate max-w-[200px]">{submitForm.attachment.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => setSubmitForm({ ...submitForm, attachment: null })}
+                            className="text-emerald-600 hover:text-rose-600 cursor-pointer ml-1"
+                            title="Remove attachment"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                   <p className="text-xs text-gray-500 mt-1">Attach supporting documents or images (PDF, Word, Excel, Images)</p>
                 </div>

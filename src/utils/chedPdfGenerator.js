@@ -741,7 +741,7 @@ export async function downloadChedFormAPdf(batchOrYear, studentList = null, dept
       { key: 'lastName', title: 'Surname', w: 25, align: 'left' },
       { key: 'firstName', title: 'First Name', w: 25, align: 'left' },
       { key: 'middleName', title: 'Middle Name', w: 20, align: 'left' },
-      { key: 'department', title: 'Track', w: 14, align: 'center' },
+      { key: 'department', title: 'Component', w: 14, align: 'center' },
       { key: 'program', title: 'Degree', w: 16, align: 'center' },
       { key: 'sex', title: 'Sex', w: 9, align: 'center' },
       { key: 'section', title: 'NSTP Sec', w: 16, align: 'center' },
@@ -774,7 +774,7 @@ export async function downloadChedFormAPdf(batchOrYear, studentList = null, dept
 
       doc.setFontSize(8);
       doc.setTextColor(15, 23, 42);
-      doc.text(`Academic Year: ${yearStr} • Track: ${dept === 'All' ? 'ALL TRACKS' : dept} • Page ${pgNum} (Alphabetical A - Z by Surname)`, 148.5, topMargin + 12.5, { align: 'center' });
+      doc.text(`Academic Year: ${yearStr} • Component: ${dept === 'All' ? 'ALL COMPONENTS' : dept} • Page ${pgNum} (Alphabetical A - Z by Surname)`, 148.5, topMargin + 12.5, { align: 'center' });
 
       const tblTop = topMargin + 16;
       doc.setFillColor(226, 239, 218);
@@ -1066,7 +1066,7 @@ export async function downloadGradesSheetPdf({
   const chedLogo = await getLogoDataUrl(['ched-logo.png', 'ched_logo.png', 'ched.png']);
   const cvsuLogo = await getLogoDataUrl(['cvsu.png', 'cvsu-logo.png', 'cvsunaiccampus.png']);
 
-  const deptLabel = selectedDept !== 'All' ? selectedDept : 'ALL TRACKS (CWTS / LTS / ROTC)';
+  const deptLabel = selectedDept !== 'All' ? selectedDept : 'ALL COMPONENTS (CWTS / LTS / ROTC)';
   const leftMargin = 10;
   const topMargin = 8;
   const bottomMargin = 18;
@@ -1076,7 +1076,7 @@ export async function downloadGradesSheetPdf({
     { key: 'no', title: 'No.', w: 8, align: 'center' },
     { key: 'studentId', title: 'Student No.', w: 22, align: 'center' },
     { key: 'name', title: 'Full Student Name', w: 42, align: 'left' },
-    { key: 'department', title: 'Track', w: 16, align: 'center' },
+    { key: 'department', title: 'Component', w: 16, align: 'center' },
     { key: 'program', title: 'Degree', w: 16, align: 'center' },
     { key: 'section', title: 'Sec', w: 12, align: 'center' },
     { key: 'nstpSection', title: 'NSTP Sec', w: 16, align: 'center' },
@@ -1088,7 +1088,7 @@ export async function downloadGradesSheetPdf({
     { key: 'no', title: 'No.', w: 8, align: 'center' },
     { key: 'studentId', title: 'Student No.', w: 22, align: 'center' },
     { key: 'name', title: 'Full Student Name', w: 45, align: 'left' },
-    { key: 'department', title: 'Track', w: 16, align: 'center' },
+    { key: 'department', title: 'Component', w: 16, align: 'center' },
     { key: 'program', title: 'Degree', w: 16, align: 'center' },
     { key: 'section', title: 'Sec', w: 12, align: 'center' },
     { key: 'nstpSection', title: 'NSTP Sec', w: 16, align: 'center' },
@@ -1306,7 +1306,7 @@ export async function downloadAttendanceMatrixPdf({
     doc.text('NATIONAL SERVICE TRAINING PROGRAM (NSTP)', 148.5, topMargin + 6.5, { align: 'center' });
 
     doc.setFontSize(10.5);
-    doc.text(`OFFICIAL MASTER ATTENDANCE LEDGER (DAY 1 TO DAY 15) — ${selectedDept} TRACK`, 148.5, topMargin + 10.5, { align: 'center' });
+    doc.text(`OFFICIAL MASTER ATTENDANCE LEDGER (DAY 1 TO DAY 15) — ${selectedDept} COMPONENT`, 148.5, topMargin + 10.5, { align: 'center' });
 
     doc.setFontSize(7.5);
     doc.setTextColor(15, 23, 42);
@@ -1434,7 +1434,7 @@ export async function downloadDailyAttendancePdf({
     { key: 'no', title: 'No.', w: 8, align: 'center' },
     { key: 'studentId', title: 'Student Number', w: 26, align: 'center' },
     { key: 'name', title: 'Full Student Name', w: 56, align: 'left' },
-    { key: 'department', title: 'Track', w: 16, align: 'center' },
+    { key: 'department', title: 'Component', w: 16, align: 'center' },
     { key: 'section', title: 'Sec', w: 12, align: 'center' },
     { key: 'timeIn', title: 'Time In', w: 20, align: 'center' },
     { key: 'timeOut', title: 'Time Out', w: 20, align: 'center' },

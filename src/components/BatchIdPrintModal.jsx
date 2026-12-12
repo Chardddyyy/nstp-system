@@ -167,7 +167,7 @@ export function BatchIdPrintModal({ isOpen, onClose, defaultDepartment = 'All' }
               }}
               className="px-2 sm:px-2.5 py-1.5 bg-white rounded-lg sm:rounded-xl border border-slate-200 font-bold text-slate-700 focus:outline-none cursor-pointer text-xs shrink-0"
             >
-              <option value="All">All Tracks</option>
+              <option value="All">All Components</option>
               <option value="CWTS">CWTS</option>
               <option value="ROTC">ROTC</option>
               <option value="LTS">LTS</option>

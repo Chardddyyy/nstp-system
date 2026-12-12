@@ -140,7 +140,7 @@ export default function ArchiveStudentsTable({ evaluated = [], emptyMessage = 'N
               onChange={(e) => handleTrackChange(e.target.value)}
               className="text-xs bg-white border border-gray-200 rounded-lg px-2.5 py-1.5 font-bold text-gray-700 focus:outline-none focus:ring-2 focus:ring-emerald-600"
             >
-              <option value="ALL">All Tracks</option>
+              <option value="ALL">All Components</option>
               {availableTracks.map(t => (
                 <option key={t} value={t}>{t}</option>
               ))}
@@ -273,7 +273,7 @@ export default function ArchiveStudentsTable({ evaluated = [], emptyMessage = 'N
                 <th className="px-3 py-2.5 text-left">Student ID</th>
                 <th className="px-3 py-2.5 text-left">Name</th>
                 <th className="px-3 py-2.5 text-left">Program</th>
-                <th className="px-3 py-2.5 text-center">Track</th>
+                <th className="px-3 py-2.5 text-center">Component</th>
                 <th className="px-3 py-2.5 text-center">Final Grade</th>
                 <th className="px-3 py-2.5 text-center">Official Status</th>
               </tr>

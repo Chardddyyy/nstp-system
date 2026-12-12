@@ -178,6 +178,7 @@ async function apiCall(endpoint, options) {
       var apiErr = new Error(error.message || (response && response.status === 404 ? 'Resource not found' : 'API request failed'));
       apiErr.status = response ? response.status : 0;
       apiErr.code = error.code;
+      apiErr.conflictField = error.conflictField;
       apiErr.lockoutRemaining = error.lockoutRemaining;
       apiErr.isLocked = error.isLocked;
       apiErr.attemptsRemaining = error.attemptsRemaining;
@@ -464,6 +465,19 @@ export function updateStudent(id, data) {
 export function deleteStudent(id) {
   return apiCall('/students/' + id, {
     method: 'DELETE'
+  });
+}
+
+export function dropStudent(id, { drop_type, drop_reason } = {}) {
+  return apiCall('/students/' + id + '/drop', {
+    method: 'POST',
+    body: JSON.stringify({ drop_type, drop_reason })
+  });
+}
+
+export function restoreDroppedStudent(id) {
+  return apiCall('/students/' + id + '/restore-drop', {
+    method: 'POST'
   });
 }
 
@@ -1197,6 +1211,8 @@ export const studentsAPI = {
   add: addStudent,
   update: updateStudent,
   delete: deleteStudent,
+  drop: dropStudent,
+  restoreDrop: restoreDroppedStudent,
   batchAssignSection: batchAssignNstpSection,
   sendDigitalId: sendStudentDigitalId
 };

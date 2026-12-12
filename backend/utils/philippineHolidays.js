@@ -3,6 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 let CACHED_HOLIDAYS = null;
 
@@ -14,7 +15,7 @@ function loadPhilippineHolidays() {
       const raw = fs.readFileSync(frontendPath, 'utf8');
       const m = raw.match(/export const PHILIPPINE_HOLIDAYS = (\[[\s\S]*?\]);/);
       if (m) {
-        CACHED_HOLIDAYS = eval(m[1]);
+        CACHED_HOLIDAYS = vm.runInNewContext(`(${m[1]})`, Object.create(null));
         return CACHED_HOLIDAYS;
       }
     }

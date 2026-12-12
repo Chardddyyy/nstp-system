@@ -7,7 +7,8 @@ import {
   User, Shield,
   BookOpen, Bell, Calendar, X, CheckCircle, CheckCircle2, Power, Settings, Settings2, AlertCircle, AlertTriangle, Trash2, CheckSquare, Square,
   BarChart3, PieChart, Archive, RotateCcw, History, ChevronDown, ChevronUp, Menu, MailOpen, Search, Clock, Download, FileCheck,
-  HeartPulse, Phone, Activity, GraduationCap, Heart, ClipboardList, Maximize2, Eye, ZoomIn, QrCode, Award, FileSpreadsheet
+  HeartPulse, Phone, Activity, GraduationCap, Heart, ClipboardList, Maximize2, Eye, ZoomIn, QrCode, Award, FileSpreadsheet,
+  Filter
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useState, useEffect, useMemo, useRef } from 'react';
@@ -619,6 +620,8 @@ function AdminDashboard() {
   };
   const [enrollmentSearch, setEnrollmentSearch] = useState('');
   const [selectedComponentFilter, setSelectedComponentFilter] = useState('ALL');
+  const [enrollmentClassFilter, setEnrollmentClassFilter] = useState('ALL'); // 'ALL' | 'Regular' | 'Cross'
+  const [pendingClassFilter, setPendingClassFilter] = useState('ALL'); // 'ALL' | 'Regular' | 'Cross'
   const [showAnalytics, setShowAnalytics] = useState(true);
   const [enrollmentSortCol, setEnrollmentSortCol] = useState(null);
   const [enrollmentSortDir, setEnrollmentSortDir] = useState('asc');
@@ -647,28 +650,54 @@ function AdminDashboard() {
     setConfirmDialog({ message, onConfirm });
   };
 
-  // All hooks must be called before any early return
-  // Calculate statistics from actual data
-  const stats = useMemo(() => ({
-    totalStudents: students.length,
-    cwtsStudents: students.filter(s => s.department === 'CWTS').length,
-    ltsStudents: students.filter(s => s.department === 'LTS').length,
-    rotcStudents: students.filter(s => s.department === 'ROTC').length,
-    totalInstructors: allUsers.filter(u => u.role === 'instructor').length,
-    pendingReports: reports.filter(r => !r.submissions || r.submissions.length === 0).length,
-    unreadMessages: (notifications || []).filter(n => n.type === 'message' && !n.read).length
-  }), [students, allUsers, reports, notifications]);
+  // Base active students, strictly excluding dropped students so they never count towards active metrics
+  const activeStudentsBase = useMemo(() => {
+    const raw = viewingArchive && archiveViewData?.studentData ? archiveViewData.studentData : students;
+    return (raw || []).filter(s => s && s.status !== 'Dropped');
+  }, [students, viewingArchive, archiveViewData]);
 
+  // Classified active students based on Dashboard Toolbar selection
+  const classifiedStudents = useMemo(() => {
+    if (enrollmentClassFilter === 'Regular') {
+      return activeStudentsBase.filter(s => !String(s.enrollment_type || s.enrollmentType || '').toLowerCase().includes('cross'));
+    }
+    if (enrollmentClassFilter === 'Cross') {
+      return activeStudentsBase.filter(s => String(s.enrollment_type || s.enrollmentType || '').toLowerCase().includes('cross'));
+    }
+    return activeStudentsBase;
+  }, [activeStudentsBase, enrollmentClassFilter]);
+
+  // All hooks must be called before any early return
+  // Calculate statistics from actual active classified data
+  const stats = useMemo(() => {
+    const crossStudents = classifiedStudents.filter(s => String(s.enrollment_type || s.enrollmentType || '').toLowerCase().includes('cross'));
+    const regularStudents = classifiedStudents.filter(s => !String(s.enrollment_type || s.enrollmentType || '').toLowerCase().includes('cross'));
+    return {
+      totalStudents: classifiedStudents.length,
+      regularStudents: regularStudents.length,
+      cwtsStudents: classifiedStudents.filter(s => (s.department || s.nstpComponent) === 'CWTS').length,
+      ltsStudents: classifiedStudents.filter(s => (s.department || s.nstpComponent) === 'LTS').length,
+      rotcStudents: classifiedStudents.filter(s => (s.department || s.nstpComponent) === 'ROTC').length,
+      crossStudents: crossStudents.length,
+      crossCwts: crossStudents.filter(s => (s.department || s.nstpComponent) === 'CWTS').length,
+      crossLts: crossStudents.filter(s => (s.department || s.nstpComponent) === 'LTS').length,
+      crossRotc: crossStudents.filter(s => (s.department || s.nstpComponent) === 'ROTC').length,
+      totalInstructors: allUsers.filter(u => u.role === 'instructor').length,
+      pendingReports: reports.filter(r => !r.submissions || r.submissions.length === 0).length,
+      unreadMessages: (notifications || []).filter(n => n.type === 'message' && !n.read).length
+    };
+  }, [classifiedStudents, allUsers, reports, notifications]);
 
   const displayStats = useMemo(() => {
-    if (viewingArchive && archiveViewData) {
-      const sd = archiveViewData.studentData || [];
-      const cwts = archiveViewData.data?.cwts ?? (sd.filter(s => s.department === 'CWTS').length || 0);
-      const lts = archiveViewData.data?.lts ?? (sd.filter(s => s.department === 'LTS').length || 0);
-      const rotc = archiveViewData.data?.rotc ?? (sd.filter(s => s.department === 'ROTC').length || 0);
+    if (viewingArchive && archiveViewData && (!archiveViewData.studentData || archiveViewData.studentData.length === 0)) {
+      const cwts = archiveViewData.data?.cwts || 0;
+      const lts = archiveViewData.data?.lts || 0;
+      const rotc = archiveViewData.data?.rotc || 0;
       return {
-        totalStudents: archiveViewData.students || sd.length,
+        totalStudents: archiveViewData.students || (cwts + lts + rotc),
+        regularStudents: archiveViewData.students || (cwts + lts + rotc),
         cwtsStudents: cwts, ltsStudents: lts, rotcStudents: rotc,
+        crossStudents: 0, crossCwts: 0, crossLts: 0, crossRotc: 0,
         totalInstructors: 0, pendingReports: 0, unreadMessages: 0
       };
     }
@@ -676,7 +705,7 @@ function AdminDashboard() {
   }, [viewingArchive, archiveViewData, stats]);
 
   const programDeptStats = useMemo(() => {
-    const source = viewingArchive && archiveViewData?.studentData ? archiveViewData.studentData : students;
+    const source = classifiedStudents;
 
     // Group all students in source by normalized program
     const progMap = {};
@@ -705,7 +734,7 @@ function AdminDashboard() {
       if (selectedComponentFilter === 'ROTC') return (b.rotc - a.rotc) || (b.total - a.total);
       return b.total - a.total;
     });
-  }, [students, viewingArchive, archiveViewData, selectedComponentFilter]);
+  }, [classifiedStudents, selectedComponentFilter]);
 
   // Deep-link from notification or external navigation
   useEffect(() => {
@@ -1823,25 +1852,33 @@ function AdminDashboard() {
                 <span className="bg-emerald-700 text-white text-xs font-extrabold px-3 py-1 rounded-full shadow-2xs ml-auto sm:ml-2">
                   Total Students: {displayStats.totalStudents}
                 </span>
+                {enrollmentClassFilter !== 'ALL' && (
+                  <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border shadow-2xs ${
+                    enrollmentClassFilter === 'Cross' ? 'bg-amber-100 text-amber-950 border-amber-400' : 'bg-emerald-100 text-emerald-950 border-emerald-400'
+                  }`}>
+                    {enrollmentClassFilter === 'Cross' ? 'Cross-Enrollees Only' : 'Regular Students Only'}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-gray-500 mt-1">Interactive student enrollment bar graph across degree programs and NSTP components</p>
             </div>
 
-            {/* Interactive Controls & Filters */}
-            <div className="flex flex-wrap items-center gap-2">
+            {/* Interactive Controls & Filters - Fully Responsive (Zero overflow on mobile, seamless single row on desktop) */}
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto">
+              {/* 1. Toggle Analytics Button (Order 1 on mobile & desktop) */}
               <button
                 type="button"
                 onClick={() => setShowProgramAnalytics(!showProgramAnalytics)}
-                className="px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 shadow-2xs flex items-center gap-1.5 cursor-pointer active:scale-95 shrink-0"
+                className="order-1 px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold transition-all bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 shadow-2xs flex items-center justify-center gap-1 cursor-pointer active:scale-95 shrink-0 whitespace-nowrap"
               >
                 {showProgramAnalytics ? (
                   <>
-                    <ChevronUp className="w-4 h-4 text-emerald-700" />
+                    <ChevronUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-700 shrink-0" />
                     <span>Hide Analytics</span>
                   </>
                 ) : (
                   <>
-                    <ChevronDown className="w-4 h-4 text-emerald-700" />
+                    <ChevronDown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-700 shrink-0" />
                     <span>Show Analytics</span>
                   </>
                 )}
@@ -1849,14 +1886,14 @@ function AdminDashboard() {
 
               {showProgramAnalytics && (
                 <>
-                  {/* Component Track Filter */}
-                  <div className="flex items-center bg-gray-100 p-1 rounded-xl shrink-0">
+                  {/* 2. NSTP Component Filter Button Group (Order 3 full width on mobile; Order 2 between toggle and class filter on desktop) */}
+                  <div className="order-3 sm:order-2 grid grid-cols-4 sm:flex items-center bg-gray-100 p-0.5 sm:p-1 rounded-xl w-full sm:w-auto shrink-0">
                     {['ALL', 'CWTS', 'LTS', 'ROTC'].map(filter => (
                       <button
                         key={filter}
                         type="button"
                         onClick={() => setSelectedComponentFilter(filter)}
-                        className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${selectedComponentFilter === filter
+                        className={`text-center px-1 sm:px-3 py-1.5 sm:py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all whitespace-nowrap ${selectedComponentFilter === filter
                             ? filter === 'CWTS'
                               ? 'bg-emerald-600 text-white shadow-2xs'
                               : filter === 'LTS'
@@ -1867,7 +1904,42 @@ function AdminDashboard() {
                             : 'text-gray-600 hover:text-gray-900'
                           }`}
                       >
-                        {filter === 'ALL' ? 'All Tracks' : filter}
+                        {filter === 'ALL' ? (
+                          <>
+                            <span className="sm:hidden">All</span>
+                            <span className="hidden sm:inline">All Components</span>
+                          </>
+                        ) : filter}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* 3. Class Filter Button Group (Matches the exact size and style of the component filter buttons) */}
+                  <div className="order-2 sm:order-3 flex items-center bg-gray-100 p-0.5 sm:p-1 rounded-xl shrink-0" id="dashboard-analytics-class-filter">
+                    <span className="text-[10px] sm:text-[11px] font-black text-gray-500 pl-1.5 pr-1 hidden xs:inline">
+                      Class:
+                    </span>
+                    {[
+                      { id: 'ALL', label: 'All', title: `All Students (${activeStudentsBase.length})` },
+                      { id: 'Regular', label: 'Regular', title: `Regular Only (${activeStudentsBase.filter(s => !String(s.enrollment_type || s.enrollmentType || '').toLowerCase().includes('cross')).length})` },
+                      { id: 'Cross', label: 'Cross', title: `Cross-Enrollees Only (${activeStudentsBase.filter(s => String(s.enrollment_type || s.enrollmentType || '').toLowerCase().includes('cross')).length})` }
+                    ].map(({ id, label, title }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setEnrollmentClassFilter(id)}
+                        title={title}
+                        className={`text-center px-1.5 sm:px-3 py-1.5 sm:py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                          enrollmentClassFilter === id
+                            ? id === 'Cross'
+                              ? 'bg-amber-500 text-white shadow-2xs'
+                              : id === 'Regular'
+                                ? 'bg-blue-600 text-white shadow-2xs'
+                                : 'bg-white text-emerald-900 shadow-2xs'
+                            : 'text-gray-600 hover:text-gray-900'
+                        }`}
+                      >
+                        {label}
                       </button>
                     ))}
                   </div>
@@ -1889,7 +1961,7 @@ function AdminDashboard() {
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-emerald-800 flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span> CWTS Track
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span> CWTS Component
                     </span>
                     <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-md">
                       {displayStats.totalStudents > 0 ? Math.round((displayStats.cwtsStudents / displayStats.totalStudents) * 100) : 0}%
@@ -1915,7 +1987,7 @@ function AdminDashboard() {
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-purple-800 flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-purple-500"></span> LTS Track
+                      <span className="w-2.5 h-2.5 rounded-full bg-purple-500"></span> LTS Component
                     </span>
                     <span className="text-[11px] font-semibold text-purple-700 bg-purple-100/80 px-2 py-0.5 rounded-md">
                       {displayStats.totalStudents > 0 ? Math.round((displayStats.ltsStudents / displayStats.totalStudents) * 100) : 0}%
@@ -1941,7 +2013,7 @@ function AdminDashboard() {
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-rose-800 flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500"></span> ROTC Track
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500"></span> ROTC Component
                     </span>
                     <span className="text-[11px] font-semibold text-rose-700 bg-rose-100/80 px-2 py-0.5 rounded-md">
                       {displayStats.totalStudents > 0 ? Math.round((displayStats.rotcStudents / displayStats.totalStudents) * 100) : 0}%
@@ -1961,10 +2033,17 @@ function AdminDashboard() {
 
               {/* Bar Chart Header & Legend */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-black text-gray-800 uppercase tracking-wider">
                     Program Enrollment Bar Graph {selectedComponentFilter !== 'ALL' && `(${selectedComponentFilter} Only)`}
                   </span>
+                  {enrollmentClassFilter !== 'ALL' && (
+                    <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border shadow-2xs ${
+                      enrollmentClassFilter === 'Cross' ? 'bg-amber-100 text-amber-950 border-amber-300' : 'bg-emerald-100 text-emerald-950 border-emerald-300'
+                    }`}>
+                      {enrollmentClassFilter === 'Cross' ? 'Cross-Enrollees Only' : 'Regular Students Only'}
+                    </span>
+                  )}
                   <span className="text-[10px] text-gray-500 font-semibold bg-gray-100 px-2 py-0.5 rounded-full">
                     {programDeptStats.length} Programs Registered
                   </span>
@@ -2343,84 +2422,139 @@ function AdminDashboard() {
         {/* Pending Enrollments Section with Enrollment Switch */}
         {!viewingArchive && (
           <div id="pending-enrollments" className="bg-white rounded-2xl shadow-md p-3.5 sm:p-6 mb-3 sm:mb-5 border border-emerald-100/60 scroll-mt-24">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3 sm:mb-4">
-              <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2 flex-1">
-                <h3 className="text-base sm:text-lg font-bold text-gray-800 flex items-center flex-shrink-0">
-                  <Users className="w-5 h-5 mr-2 text-amber-600" />
-                  Pending Enrollments
-                  <span className="ml-2 text-xs sm:text-sm font-semibold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">
-                    {enrollmentSearch.trim() || enrollmentDeptFilter !== 'All'
-                      ? `${pendingEnrollments.filter(e => {
-                        const matchesDept = enrollmentDeptFilter === 'All' || e.nstpComponent === enrollmentDeptFilter;
-                        if (!matchesDept) return false;
-                        if (!enrollmentSearch.trim()) return true;
-                        const q = enrollmentSearch.toLowerCase();
-                        return (e.fullName || '').toLowerCase().includes(q)
-                          || (e.studentId || '').toLowerCase().includes(q)
-                          || (e.email || '').toLowerCase().includes(q)
-                          || (e.nstpComponent || '').toLowerCase().includes(q)
-                          || (e.program || '').toLowerCase().includes(q);
-                      }).length} of ${pendingEnrollments.length}`
-                      : pendingEnrollments.length}
-                  </span>
-                </h3>
-              </div>
-              {pendingEnrollments.length > 0 && (
-                <div className="relative w-full sm:w-64">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
-                  <input
-                    type="text"
-                    id="admin-enrollment-search"
-                    name="enrollmentSearch"
-                    placeholder="Search by name, ID, email…"
-                    value={enrollmentSearch}
-                    onChange={(e) => { setEnrollmentSearch(e.target.value); setEnrollmentPage(1); }}
-                    className="w-full pl-9 pr-8 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:border-transparent"
-                  />
-                  {enrollmentSearch && (
-                    <button type="button" onClick={() => { setEnrollmentSearch(''); setEnrollmentPage(1); }} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+            {(() => {
+              const pendingCrossCount = pendingEnrollments.filter(e => String(e.enrollment_type || e.enrollmentType || '').toLowerCase().includes('cross')).length;
+              const pendingRegCount = pendingEnrollments.filter(e => !String(e.enrollment_type || e.enrollmentType || '').toLowerCase().includes('cross')).length;
+
+              const classifiedPendingEnrollments = pendingClassFilter === 'Regular'
+                ? pendingEnrollments.filter(e => !String(e.enrollment_type || e.enrollmentType || '').toLowerCase().includes('cross'))
+                : pendingClassFilter === 'Cross'
+                  ? pendingEnrollments.filter(e => String(e.enrollment_type || e.enrollmentType || '').toLowerCase().includes('cross'))
+                  : pendingEnrollments;
+
+              return (
+                <>
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3 sm:mb-4">
+                    <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2 flex-1">
+                      <h3 className="text-base sm:text-lg font-bold text-gray-800 flex items-center flex-wrap gap-2">
+                        <Users className="w-5 h-5 text-amber-600 shrink-0" />
+                        <span>Pending Enrollments</span>
+                        <span className="text-xs sm:text-sm font-bold bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-full">
+                          {classifiedPendingEnrollments.length}
+                        </span>
+                        {pendingCrossCount > 0 && (
+                          <span className="text-[11px] font-black bg-amber-500 text-white px-2.5 py-0.5 rounded-full shadow-2xs flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-white shrink-0"></span>
+                            {pendingCrossCount} Cross-Enrollee{pendingCrossCount !== 1 ? 's' : ''}
+                          </span>
+                        )}
+                      </h3>
+                    </div>
+                    {classifiedPendingEnrollments.length > 0 && (
+                      <div className="relative w-full sm:w-64">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+                        <input
+                          type="text"
+                          id="admin-enrollment-search"
+                          name="enrollmentSearch"
+                          placeholder="Search by name, ID, email…"
+                          value={enrollmentSearch}
+                          onChange={(e) => { setEnrollmentSearch(e.target.value); setEnrollmentPage(1); }}
+                          className="w-full pl-9 pr-8 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:border-transparent"
+                        />
+                        {enrollmentSearch && (
+                          <button type="button" onClick={() => { setEnrollmentSearch(''); setEnrollmentPage(1); }} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Department & Classification Filter Tabs */}
+                  {pendingEnrollments.length > 0 && (
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 mb-3 sm:mb-4">
+                      {/* Department Filter Tabs */}
+                      <div className="grid grid-cols-4 gap-1 sm:flex sm:items-center sm:gap-2">
+                        {[
+                          { id: 'All', label: 'All Depts', mobileLabel: 'All', count: classifiedPendingEnrollments.length, color: 'text-gray-700 bg-gray-100' },
+                          { id: 'CWTS', label: 'CWTS', mobileLabel: 'CWTS', count: classifiedPendingEnrollments.filter(e => e.nstpComponent === 'CWTS').length, color: 'text-emerald-800 bg-emerald-100' },
+                          { id: 'LTS', label: 'LTS', mobileLabel: 'LTS', count: classifiedPendingEnrollments.filter(e => e.nstpComponent === 'LTS').length, color: 'text-purple-800 bg-purple-100' },
+                          { id: 'ROTC', label: 'ROTC', mobileLabel: 'ROTC', count: classifiedPendingEnrollments.filter(e => e.nstpComponent === 'ROTC').length, color: 'text-rose-800 bg-rose-100' },
+                        ].map(tab => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => { setEnrollmentDeptFilter(tab.id); setEnrollmentPage(1); }}
+                            className={`px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer active:scale-95 ${enrollmentDeptFilter === tab.id
+                                ? 'bg-emerald-800 text-white shadow-xs font-black'
+                                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                              }`}
+                          >
+                            <span>
+                              <span className="sm:hidden">{tab.mobileLabel}</span>
+                              <span className="hidden sm:inline">{tab.label}</span>
+                            </span>
+                            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${enrollmentDeptFilter === tab.id ? 'bg-white/20 text-white' : tab.color}`}>
+                              {tab.count}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Classification Filter Tabs (Alamin agad sino ang cross-enrollee) */}
+                      <div className="flex items-center gap-1 bg-gray-100 p-0.5 sm:p-1 rounded-xl border border-gray-200 shrink-0">
+                        <span className="text-[10px] sm:text-[11px] font-black text-gray-500 pl-1.5 hidden xs:inline">Type:</span>
+                        <button
+                          type="button"
+                          onClick={() => { setPendingClassFilter('ALL'); setEnrollmentPage(1); }}
+                          className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
+                            pendingClassFilter === 'ALL'
+                              ? 'bg-emerald-800 text-white shadow-2xs font-black'
+                              : 'text-gray-600 hover:text-gray-900'
+                          }`}
+                        >
+                          All ({pendingEnrollments.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setPendingClassFilter('Regular'); setEnrollmentPage(1); }}
+                          className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
+                            pendingClassFilter === 'Regular'
+                              ? 'bg-blue-600 text-white shadow-2xs font-black'
+                              : 'text-gray-600 hover:text-gray-900'
+                          }`}
+                        >
+                          Regular ({pendingRegCount})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setPendingClassFilter('Cross'); setEnrollmentPage(1); }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                            pendingClassFilter === 'Cross'
+                              ? 'bg-amber-500 text-white shadow-2xs font-black'
+                              : pendingCrossCount > 0
+                              ? 'bg-amber-100 text-amber-950 font-black border border-amber-300'
+                              : 'text-gray-600 hover:text-gray-900'
+                          }`}
+                          title="Click to view and filter Cross-Enrollees only"
+                        >
+                          <span>Cross-Enrollees</span>
+                          <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                            pendingClassFilter === 'Cross' ? 'bg-white/20 text-white' : 'bg-amber-300 text-amber-950'
+                          }`}>
+                            {pendingCrossCount}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
                   )}
-                </div>
-              )}
-            </div>
 
-            {/* Department Filter Tabs */}
-            {pendingEnrollments.length > 0 && (
-              <div className="grid grid-cols-4 gap-1 sm:flex sm:items-center sm:gap-2 mb-3 sm:mb-4 w-full">
-                {[
-                  { id: 'All', label: 'All Depts', mobileLabel: 'All', count: pendingEnrollments.length, color: 'text-gray-700 bg-gray-100' },
-                  { id: 'CWTS', label: 'CWTS', mobileLabel: 'CWTS', count: pendingEnrollments.filter(e => e.nstpComponent === 'CWTS').length, color: 'text-emerald-800 bg-emerald-100' },
-                  { id: 'LTS', label: 'LTS', mobileLabel: 'LTS', count: pendingEnrollments.filter(e => e.nstpComponent === 'LTS').length, color: 'text-purple-800 bg-purple-100' },
-                  { id: 'ROTC', label: 'ROTC', mobileLabel: 'ROTC', count: pendingEnrollments.filter(e => e.nstpComponent === 'ROTC').length, color: 'text-rose-800 bg-rose-100' },
-                ].map(tab => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => { setEnrollmentDeptFilter(tab.id); setEnrollmentPage(1); }}
-                    className={`px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer active:scale-95 ${enrollmentDeptFilter === tab.id
-                        ? 'bg-emerald-800 text-white shadow-xs font-black'
-                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                      }`}
-                  >
-                    <span>
-                      <span className="sm:hidden">{tab.mobileLabel}</span>
-                      <span className="hidden sm:inline">{tab.label}</span>
-                    </span>
-                    <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${enrollmentDeptFilter === tab.id ? 'bg-white/20 text-white' : tab.color}`}>
-                      {tab.count}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {pendingEnrollments.length > 0 ? (() => {
-              const q = enrollmentSearch.trim().toLowerCase();
-              const deptFiltered = enrollmentDeptFilter === 'All'
-                ? pendingEnrollments
-                : pendingEnrollments.filter(e => e.nstpComponent === enrollmentDeptFilter);
+                  {classifiedPendingEnrollments.length > 0 ? (() => {
+                    const q = enrollmentSearch.trim().toLowerCase();
+                    const deptFiltered = enrollmentDeptFilter === 'All'
+                      ? classifiedPendingEnrollments
+                      : classifiedPendingEnrollments.filter(e => e.nstpComponent === enrollmentDeptFilter);
 
               const baseFiltered = q
                 ? deptFiltered.filter(e =>
@@ -2450,6 +2584,9 @@ function AdminDashboard() {
                 } else if (enrollmentSortCol === 'nstp') {
                   valA = a.nstpComponent || '';
                   valB = b.nstpComponent || '';
+                } else if (enrollmentSortCol === 'classification') {
+                  valA = a.enrollment_type || a.enrollmentType || 'Regular';
+                  valB = b.enrollment_type || b.enrollmentType || 'Regular';
                 }
                 const cmp = String(valA).localeCompare(String(valB), undefined, { numeric: true });
                 return enrollmentSortDir === 'asc' ? cmp : -cmp;
@@ -2521,9 +2658,21 @@ function AdminDashboard() {
                                     return null;
                                   })()}
                                 </div>
-                                <span className={`flex-shrink-0 px-2 py-0.5 rounded-full text-[10px] font-black ${deptColor}`}>
-                                  {enrollment.nstpComponent || '—'}
-                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${deptColor}`}>
+                                    {enrollment.nstpComponent || '—'}
+                                  </span>
+                                  {String(enrollment.enrollment_type || enrollment.enrollmentType || '').toLowerCase().includes('cross') ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase tracking-wider bg-amber-500 text-white shadow-xs">
+                                      <span className="w-1 h-1 rounded-full bg-white shrink-0"></span>
+                                      Cross-Enrollee
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200">
+                                      Regular
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                               <p className="text-[11px] text-gray-500 font-mono mt-0.5">{enrollment.studentId} · {enrollment.yearLevel} · Sec {enrollment.section || '-'}</p>
                               <p className="text-[10.5px] text-gray-400 truncate">{enrollment.email}</p>
@@ -2634,6 +2783,22 @@ function AdminDashboard() {
                               )}
                             </div>
                           </th>
+                          <th
+                            onClick={() => handleSortEnrollment('classification')}
+                            className={`px-3 py-3 text-left text-xs uppercase tracking-wider select-none cursor-pointer transition-colors ${
+                              enrollmentSortCol === 'classification'
+                                ? 'bg-emerald-100/90 text-emerald-950 font-black border-b-2 border-emerald-600'
+                                : 'font-semibold text-gray-500 hover:text-gray-900 hover:bg-gray-100'
+                            }`}
+                            title="Click to sort by Classification (Regular vs Cross-Enrollee)"
+                          >
+                            <div className="flex items-center gap-1">
+                              <span>Classification</span>
+                              {enrollmentSortCol === 'classification' && (
+                                <span className="text-emerald-700 font-black">{enrollmentSortDir === 'asc' ? '▲' : '▼'}</span>
+                              )}
+                            </div>
+                          </th>
                           <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Action</th>
                         </tr>
                       </thead>
@@ -2668,6 +2833,11 @@ function AdminDashboard() {
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <p className="text-sm font-black text-gray-900">{toTitleCase(enrollment.fullName)}</p>
+                                    {String(enrollment.enrollment_type || enrollment.enrollmentType || '').toLowerCase().includes('cross') && (
+                                      <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300 shrink-0 shadow-2xs">
+                                        Cross-Enrollee
+                                      </span>
+                                    )}
                                     {(() => {
                                       const audit = getRegformAuditStatus(enrollment, regformAudits);
                                       if (audit.isSuspicious) {
@@ -2691,13 +2861,27 @@ function AdminDashboard() {
                             <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">{enrollment.section || '-'}</td>
                             <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">{enrollment.yearLevel}</td>
                             <td className="px-4 py-3 whitespace-nowrap">
-                              <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${enrollment.nstpComponent === 'CWTS' ? 'bg-green-100 text-green-700' :
-                                  enrollment.nstpComponent === 'LTS' ? 'bg-purple-100 text-purple-700' :
-                                    enrollment.nstpComponent === 'ROTC' ? 'bg-red-100 text-red-700' :
-                                      'bg-gray-100 text-gray-700'
-                                }`}>
-                                {enrollment.nstpComponent || '—'}
-                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${enrollment.nstpComponent === 'CWTS' ? 'bg-green-100 text-green-700' :
+                                    enrollment.nstpComponent === 'LTS' ? 'bg-purple-100 text-purple-700' :
+                                      enrollment.nstpComponent === 'ROTC' ? 'bg-red-100 text-red-700' :
+                                        'bg-gray-100 text-gray-700'
+                                  }`}>
+                                  {enrollment.nstpComponent || '—'}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-3 py-3 whitespace-nowrap">
+                              {String(enrollment.enrollment_type || enrollment.enrollmentType || '').toLowerCase().includes('cross') ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-black uppercase tracking-wider bg-amber-100 text-amber-950 border border-amber-300 shadow-2xs">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"></span>
+                                  Cross-Enrollee
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200">
+                                  Regular
+                                </span>
+                              )}
                             </td>
                             <td className="px-4 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                               <div className="flex items-center gap-2">
@@ -2773,6 +2957,9 @@ function AdminDashboard() {
                 <p className="text-sm mt-1">New student enrollments will appear here.</p>
               </div>
             )}
+                </>
+              );
+            })()}
           </div>
         )}
 
@@ -3755,11 +3942,11 @@ function AdminDashboard() {
                           </div>
                           <div>
                             <h4 className="text-xs sm:text-sm font-black text-emerald-950 uppercase tracking-wider">2. Academic Information</h4>
-                            <p className="text-[10.5px] sm:text-xs text-gray-500 font-medium">Selected degree program, section, year level, and NSTP component track</p>
+                            <p className="text-[10.5px] sm:text-xs text-gray-500 font-medium">Selected degree program, section, year level, and official NSTP component</p>
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-2.5">
                           <div className="min-w-0">
                             <label className="block text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1 truncate">Program</label>
                             <div className="w-full px-2.5 sm:px-3 py-2 text-xs sm:text-sm bg-white border border-gray-200 rounded-xl font-black text-emerald-950 shadow-2xs truncate">
@@ -3779,15 +3966,31 @@ function AdminDashboard() {
                             </div>
                           </div>
                           <div className="min-w-0">
-                            <label className="block text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1 truncate">NSTP Track</label>
-                            <div className="w-full px-2.5 sm:px-3 py-2 text-xs sm:text-sm bg-white border border-gray-200 rounded-xl font-bold text-gray-900 shadow-2xs flex items-center">
-                              <span className={`px-2.5 py-0.5 rounded-full text-xs font-black uppercase tracking-wider truncate ${nstpTrack === 'CWTS' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' :
+                            <label className="block text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1 truncate">NSTP Component</label>
+                            <div className="w-full h-10 px-2.5 sm:px-3 bg-white border border-gray-200 rounded-xl font-bold text-gray-900 shadow-2xs flex items-center">
+                              <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider truncate ${nstpTrack === 'CWTS' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' :
                                   nstpTrack === 'LTS' ? 'bg-purple-100 text-purple-800 border border-purple-300' :
                                     nstpTrack === 'ROTC' ? 'bg-rose-100 text-rose-800 border border-rose-300' :
                                       'bg-gray-100 text-gray-800 border border-gray-200'
                                 }`}>
                                 {nstpTrack}
                               </span>
+                            </div>
+                          </div>
+                          <div className="min-w-0 col-span-2 sm:col-span-1">
+                            <label className="block text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1 truncate">Enrollment Type</label>
+                            <div className="w-full h-10 px-2.5 sm:px-3 bg-white border border-gray-200 rounded-xl font-bold text-gray-900 shadow-2xs flex items-center">
+                              {String(selectedEnrollment.enrollment_type || selectedEnrollment.enrollmentType || '').toLowerCase().includes('cross') ? (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider bg-amber-500 text-white shadow-2xs">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-white shrink-0"></span>
+                                  Cross-Enrollee
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider bg-blue-600 text-white shadow-2xs">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-white shrink-0"></span>
+                                  Regular
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -3832,10 +4035,10 @@ function AdminDashboard() {
                     return (
                       <div className="bg-emerald-50/90 border border-emerald-200 rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
                         <div>
-                          <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 block">Enrolled Track</span>
+                          <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 block">Enrolled Component</span>
                           <span className="text-xs font-black text-emerald-950 flex items-center gap-1.5 mt-0.5">
                             <span className="inline-block w-2 h-2 rounded-full bg-emerald-600"></span>
-                            {track} Program
+                            {track} Component
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
@@ -4086,16 +4289,21 @@ function AdminDashboard() {
                   const totalFail = evaluated.filter(s => s.ev.isFail).length;
                   const totalInc = evaluated.filter(s => s.ev.isInc).length;
                   const totalDrp = evaluated.filter(s => s.ev.isDrp).length;
+                  const totalPending = evaluated.filter(s => !s.ev.isPass && !s.ev.isFail && !s.ev.isInc && !s.ev.isDrp).length;
+
+                  const regularCount = stList.filter(s => !String(s.enrollment_type || s.enrollmentType || '').toLowerCase().includes('cross')).length;
+                  const crossCount = stList.filter(s => String(s.enrollment_type || s.enrollmentType || '').toLowerCase().includes('cross')).length;
 
                   const getTrackPass = (track) => evaluated.filter(s => (s.department || '').toUpperCase().includes(track) && s.ev.isPass).length;
                   const getTrackFail = (track) => evaluated.filter(s => (s.department || '').toUpperCase().includes(track) && s.ev.isFail).length;
                   const getTrackTotal = (track) => evaluated.filter(s => (s.department || '').toUpperCase().includes(track)).length;
 
-                  const cwtsTotal = getTrackTotal('CWTS');
-                  const ltsTotal = getTrackTotal('LTS');
-                  const rotcTotal = getTrackTotal('ROTC');
+                  const cwtsTotal = stList.length > 0 ? getTrackTotal('CWTS') : (archiveViewData?.cwts || archiveViewData?.data?.cwts || 0);
+                  const ltsTotal = stList.length > 0 ? getTrackTotal('LTS') : (archiveViewData?.lts || archiveViewData?.data?.lts || 0);
+                  const rotcTotal = stList.length > 0 ? getTrackTotal('ROTC') : (archiveViewData?.rotc || archiveViewData?.data?.rotc || 0);
 
-                  const passRate = totalStudents > 0 ? Math.round((totalPass / totalStudents) * 100) : 0;
+                  const evaluatedCount = totalPass + totalFail + totalInc + totalDrp;
+                  const passRate = evaluatedCount > 0 ? Math.round((totalPass / evaluatedCount) * 100) : (totalStudents > 0 ? Math.round((totalPass / totalStudents) * 100) : 0);
 
                   return (
                     <div className="space-y-4">
@@ -4121,7 +4329,9 @@ function AdminDashboard() {
                               <p className="text-xl sm:text-2xl font-black text-blue-600">{totalStudents}</p>
                               <p className="text-xs font-bold text-gray-700">Total Enrollees</p>
                             </div>
-                            <p className="text-[11px] text-blue-700 font-extrabold mt-1">100% Cohort Size</p>
+                            <p className="text-[11px] text-blue-700 font-extrabold mt-1">
+                              {crossCount > 0 ? `${regularCount} Regular • ${crossCount} Cross` : '100% Cohort Size'}
+                            </p>
                           </div>
 
                           <div className="bg-white rounded-xl p-3 sm:p-4 border border-amber-100 shadow-2xs flex flex-col justify-between">
@@ -4155,7 +4365,20 @@ function AdminDashboard() {
                           </div>
                         </div>
 
-                        {/* Component Track Breakdown Badges */}
+                        {/* Pending Rating notice if any */}
+                        {totalPending > 0 && (
+                          <div className="mb-3 p-2.5 rounded-xl bg-blue-50/80 border border-blue-200/80 text-blue-900 text-xs font-bold flex items-center justify-between">
+                            <span className="flex items-center gap-1.5">
+                              <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span>
+                              <span>In Progress / Pending Final Evaluation:</span>
+                            </span>
+                            <span className="font-black text-blue-950 font-mono">
+                              {totalPending} student(s) pending semestral rating
+                            </span>
+                          </div>
+                        )}
+
+                        {/* Component Breakdown Badges */}
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 border-t border-amber-200/60 text-xs">
                           <div className="bg-white/80 rounded-xl p-2.5 border border-amber-100 flex items-center justify-between">
                             <span className="font-bold text-emerald-950 flex items-center gap-1.5">
@@ -4346,26 +4569,30 @@ function AdminDashboard() {
 
                     return (
                       <div className="space-y-3">
-                        {/* Summary of Added & Removed */}
+                        {/* Summary of Archived Letter Formats */}
                         <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
                           <div className="flex items-center gap-4 text-xs">
                             <div>
-                              <span className="text-gray-500 block text-[10.5px] uppercase font-bold">Active Formats</span>
+                              <span className="text-gray-500 block text-[10.5px] uppercase font-bold">Total Formats</span>
                               <span className="text-sm font-black text-emerald-950">{displayLetters.length} Templates</span>
                             </div>
                             <div className="h-6 w-px bg-emerald-200" />
                             <div>
-                              <span className="text-gray-500 block text-[10.5px] uppercase font-bold">Added (+)</span>
-                              <span className="text-sm font-black text-emerald-700">{addedCount > 0 ? `+${addedCount} Added` : 'None (Baseline)'}</span>
+                              <span className="text-gray-500 block text-[10.5px] uppercase font-bold">Official Templates (Admin)</span>
+                              <span className="text-sm font-black text-emerald-700">
+                                {displayLetters.filter(l => l.createdByRole === 'admin' || l.createdBy === 'Admin' || l.createdBy === 'NSTP Administrator').length}
+                              </span>
                             </div>
                             <div className="h-6 w-px bg-emerald-200" />
                             <div>
-                              <span className="text-gray-500 block text-[10.5px] uppercase font-bold">Removed (-)</span>
-                              <span className="text-sm font-black text-rose-700">{removedCount > 0 ? `-${removedCount} Removed` : '0 Removed'}</span>
+                              <span className="text-gray-500 block text-[10.5px] uppercase font-bold">Batch Formats (Instructor)</span>
+                              <span className="text-sm font-black text-purple-700">
+                                {displayLetters.filter(l => !(l.createdByRole === 'admin' || l.createdBy === 'Admin' || l.createdBy === 'NSTP Administrator')).length}
+                              </span>
                             </div>
                           </div>
                           <span className="text-[11px] font-semibold text-emerald-900 bg-emerald-100/90 px-3 py-1 rounded-xl border border-emerald-300">
-                            ✓ Retained in New Batch
+                            Archived Batch Snapshot
                           </span>
                         </div>
 
@@ -4456,24 +4683,15 @@ function AdminDashboard() {
             >
               {/* Header */}
               <div className="bg-gradient-to-r from-emerald-950 via-emerald-900 to-teal-950 text-white p-4 sm:p-5 flex items-center justify-between border-b border-emerald-800/60 shadow-md">
-                <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 bg-amber-400/20 rounded-2xl p-2 flex items-center justify-center border border-amber-400/40 shrink-0">
-                    {archiveExportModal.formType === 'Form A' ? (
-                      <Award className="w-6 h-6 text-amber-400" />
-                    ) : (
-                      <FileSpreadsheet className="w-6 h-6 text-amber-400" />
-                    )}
-                  </div>
-                  <div>
-                    <h3 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight">
-                      Export CHED {archiveExportModal.formType}
-                    </h3>
-                    <p className="text-[11px] text-emerald-300 font-medium">
-                      {archiveExportModal.formType === 'Form A'
-                        ? 'OSDS-NSTP Form 2-A Summary Matrix'
-                        : 'Official Student Directory & Masterlist'}
-                    </p>
-                  </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight">
+                    Export CHED {archiveExportModal.formType}
+                  </h3>
+                  <p className="text-[11px] text-emerald-300 font-medium">
+                    {archiveExportModal.formType === 'Form A'
+                      ? 'OSDS-NSTP Form 2-A Summary Matrix'
+                      : 'Official Student Directory & Masterlist'}
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -4519,8 +4737,8 @@ function AdminDashboard() {
                           if (showToast) showToast('CHED Form 2-A PDF downloaded successfully!', 'success');
                         } else {
                           await downloadChedFormBPdf(archiveExportModal.data, null, archiveExportDept);
-                          const trackLabel = archiveExportDept === 'All' ? 'All Tracks' : archiveExportDept;
-                          if (showToast) showToast(`CHED Form B (${trackLabel}) PDF downloaded successfully!`, 'success');
+                          const componentLabel = archiveExportDept === 'All' ? 'All Components' : archiveExportDept;
+                          if (showToast) showToast(`CHED Form B (${componentLabel}) PDF downloaded successfully!`, 'success');
                         }
                         setArchiveExportModal(null);
                       } catch (err) {
@@ -4555,8 +4773,8 @@ function AdminDashboard() {
                           if (showToast) showToast('CHED Form 2-A Excel downloaded successfully!', 'success');
                         } else {
                           await downloadChedFormBExcel(archiveExportModal.data, null, archiveExportDept);
-                          const trackLabel = archiveExportDept === 'All' ? 'All Tracks' : archiveExportDept;
-                          if (showToast) showToast(`CHED Form B (${trackLabel}) Excel downloaded successfully!`, 'success');
+                          const componentLabel = archiveExportDept === 'All' ? 'All Components' : archiveExportDept;
+                          if (showToast) showToast(`CHED Form B (${componentLabel}) Excel downloaded successfully!`, 'success');
                         }
                         setArchiveExportModal(null);
                       } catch (err) {

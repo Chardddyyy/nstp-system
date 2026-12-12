@@ -758,18 +758,13 @@ export default function StudentGradesModal({ isOpen, onClose, students = [], cur
             <div className="bg-white rounded-3xl shadow-2xl border border-emerald-800/40 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200">
               {/* Header */}
               <div className="bg-gradient-to-r from-emerald-950 via-emerald-900 to-teal-950 text-white p-4 sm:p-5 flex items-center justify-between border-b border-emerald-800/60 shadow-md">
-                <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 bg-amber-400/20 rounded-2xl p-2 flex items-center justify-center border border-amber-400/40">
-                    <Award className="w-6 h-6 text-amber-400" />
-                  </div>
-                  <div>
-                    <h3 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight">
-                      Export OSDS-NSTP Form A
-                    </h3>
-                    <p className="text-[11px] text-emerald-300 font-medium">
-                      Summary Number of Enrollment and Graduates of NSTP
-                    </p>
-                  </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight">
+                    Export OSDS-NSTP Form A
+                  </h3>
+                  <p className="text-[11px] text-emerald-300 font-medium">
+                    Summary Number of Enrollment and Graduates of NSTP
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -844,18 +839,13 @@ export default function StudentGradesModal({ isOpen, onClose, students = [], cur
             <div className="bg-white rounded-3xl shadow-2xl border border-emerald-800/40 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200">
               {/* Header */}
               <div className="bg-gradient-to-r from-emerald-950 via-emerald-900 to-teal-950 text-white p-4 sm:p-5 flex items-center justify-between border-b border-emerald-800/60 shadow-md">
-                <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 bg-amber-400/20 rounded-2xl p-2 flex items-center justify-center border border-amber-400/40">
-                    <FileSpreadsheet className="w-6 h-6 text-amber-400" />
-                  </div>
-                  <div>
-                    <h3 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight">
-                      Export OSDS-NSTP Form B
-                    </h3>
-                    <p className="text-[11px] text-emerald-300 font-medium">
-                      Official Student Directory &amp; Enrollment List
-                    </p>
-                  </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight">
+                    Export OSDS-NSTP Form B
+                  </h3>
+                  <p className="text-[11px] text-emerald-300 font-medium">
+                    Official Student Directory &amp; Enrollment List
+                  </p>
                 </div>
                 <button
                   type="button"

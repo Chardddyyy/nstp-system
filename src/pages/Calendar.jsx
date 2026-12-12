@@ -954,7 +954,7 @@ function Calendar() {
                   onChange={(e) => setSummaryTrack(e.target.value)}
                   className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-700 outline-none focus:border-emerald-500 cursor-pointer"
                 >
-                  <option value="all">All Tracks</option>
+                  <option value="all">All Components</option>
                   <option value="CWTS">CWTS Component</option>
                   <option value="ROTC">ROTC Component</option>
                   <option value="LTS">LTS Component</option>
@@ -989,7 +989,7 @@ function Calendar() {
                 <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-300">
                   <CalendarIcon className="w-10 h-10 text-slate-300 mx-auto mb-2" />
                   <p className="text-sm font-bold text-slate-600">No scheduled events found matching your criteria</p>
-                  <p className="text-xs text-slate-400 mt-1">Try resetting the semester or component track filter</p>
+                  <p className="text-xs text-slate-400 mt-1">Try resetting the semester or NSTP component filter</p>
                 </div>
               ) : (
                 Object.entries(groupedSummaryEvents).map(([monthYear, evList]) => (
@@ -1331,13 +1331,13 @@ function Calendar() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Target Track</label>
+                    <label className="block text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Target Component</label>
                     <select
                       value={newEvent.track || 'All Tracks'}
                       onChange={(e) => setNewEvent({...newEvent, track: e.target.value})}
-                      className="w-full px-3 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-medium"
+                      className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none font-medium"
                     >
-                      <option value="All Tracks">All Tracks</option>
+                      <option value="All Tracks">All Components</option>
                       <option value="CWTS">CWTS</option>
                       <option value="ROTC">ROTC</option>
                       <option value="LTS">LTS</option>

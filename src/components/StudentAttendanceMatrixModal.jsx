@@ -123,14 +123,18 @@ export function StudentAttendanceMatrixModal({
 
   // Derive base students from props, context, fetched, or cache
   const baseStudents = useMemo(() => {
-    if (propStudents && propStudents.length > 0) return propStudents;
-    if (authStudents && authStudents.length > 0) return authStudents;
-    if (fetchedStudents && fetchedStudents.length > 0) return fetchedStudents;
-    try {
-      const cached = JSON.parse(localStorage.getItem('nstp_cached_students') || '[]');
-      if (Array.isArray(cached) && cached.length > 0) return cached;
-    } catch (_) {}
-    return [];
+    let list = [];
+    if (propStudents && propStudents.length > 0) list = propStudents;
+    else if (authStudents && authStudents.length > 0) list = authStudents;
+    else if (fetchedStudents && fetchedStudents.length > 0) list = fetchedStudents;
+    else {
+      try {
+        const cached = JSON.parse(localStorage.getItem('nstp_cached_students') || '[]');
+        if (Array.isArray(cached) && cached.length > 0) list = cached;
+      } catch (_) {}
+    }
+    // Automatically exclude dropped students from active attendance matrix roster
+    return (list || []).filter(s => s.status !== 'Dropped');
   }, [propStudents, authStudents, fetchedStudents]);
 
   // Identify the highest/maximum Day conducted so far
@@ -600,7 +604,7 @@ export function StudentAttendanceMatrixModal({
                 onChange={(e) => setSelectedDept(e.target.value)}
                 className="px-2 sm:px-3 py-1.5 sm:py-2 bg-slate-50 rounded-lg sm:rounded-xl border border-slate-200 font-bold text-slate-700 text-xs focus:outline-none cursor-pointer shadow-2xs"
               >
-                <option value="All">All Tracks</option>
+                <option value="All">All Components</option>
                 <option value="CWTS">CWTS</option>
                 <option value="ROTC">ROTC</option>
                 <option value="LTS">LTS</option>
@@ -608,7 +612,7 @@ export function StudentAttendanceMatrixModal({
             ) : (
               <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 bg-emerald-50 rounded-lg sm:rounded-xl border border-emerald-200/80 font-black text-emerald-900 text-xs flex items-center gap-1.5 shadow-2xs shrink-0">
                 <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
-                <span>{selectedDept || currentUser?.department || 'My Track'} • {!currentUser?.assigned_section || currentUser.assigned_section === 'All' ? 'All Sections' : `Sec: ${currentUser.assigned_section}`}</span>
+                <span>{selectedDept || currentUser?.department || 'My Component'} • {!currentUser?.assigned_section || currentUser.assigned_section === 'All' ? 'All Sections' : `Sec: ${currentUser.assigned_section}`}</span>
               </div>
             )}
 
@@ -722,7 +726,7 @@ export function StudentAttendanceMatrixModal({
                     : viewFilter !== 'all' 
                       ? `Currently filtering by "${viewFilter}". Try clicking "All" to view all students.` 
                       : selectedDept !== 'All' 
-                        ? `No students found in "${selectedDept}". Try selecting "All Tracks".` 
+                        ? `No students found in "${selectedDept}". Try selecting "All Components".` 
                         : 'No student records available.'}
                 </p>
               </div>

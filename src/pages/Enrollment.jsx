@@ -44,6 +44,7 @@ function Enrollment() {
     program: '',
     yearLevel: '',
     section: '',
+    enrollmentType: 'Regular',
     nstpComponent: '',
     birthMonth: '',
     birthDay: '',
@@ -69,6 +70,7 @@ function Enrollment() {
 
   // Prior Enrollment / Archive Eligibility Protection State
   const [eligibilityNotice, setEligibilityNotice] = useState('');
+  const [eligibilityField, setEligibilityField] = useState(null); // 'studentId' | 'email' | 'both' | null
   const [isCheckingEligibility, setIsCheckingEligibility] = useState(false);
 
   // Real-time verification against Active Batch, Archives, and Previous Enrollments
@@ -78,6 +80,7 @@ function Enrollment() {
 
     if (sid.length < 8 && !email.includes('@')) {
       setEligibilityNotice('');
+      setEligibilityField(null);
       return;
     }
 
@@ -91,14 +94,45 @@ function Enrollment() {
           const res = await fetch(`/api/enrollments/check-eligibility?${query.toString()}`);
           const data = await res.json();
           if (data && data.eligible === false) {
-            setEligibilityNotice(data.message);
-            setErrors(prev => ({ ...prev, studentId: data.message }));
-          } else {
-            setEligibilityNotice('');
+            const rawMsg = data.message || '';
+            const cField = data.conflictField || (
+              rawMsg.toLowerCase().includes('email') && !rawMsg.toLowerCase().includes('student')
+                ? 'email'
+                : rawMsg.toLowerCase().includes('student') && !rawMsg.toLowerCase().includes('email')
+                  ? 'studentId'
+                  : 'both'
+            );
+            setEligibilityNotice(rawMsg);
+            setEligibilityField(cField);
+
             setErrors(prev => {
               const next = { ...prev };
-              if (next.studentId && (next.studentId.includes('Bawal mag-enroll') || next.studentId.includes('Hindi na maaaring'))) {
+              if (cField === 'email') {
+                next.email = rawMsg;
+                if (next.studentId && (next.studentId.includes('Bawal mag-enroll') || next.studentId.includes('Hindi na maaaring') || next.studentId.includes('application'))) {
+                  delete next.studentId;
+                }
+              } else if (cField === 'studentId') {
+                next.studentId = rawMsg;
+                if (next.email && (next.email.includes('Bawal mag-enroll') || next.email.includes('Hindi na maaaring') || next.email.includes('application'))) {
+                  delete next.email;
+                }
+              } else {
+                next.studentId = rawMsg;
+                next.email = rawMsg;
+              }
+              return next;
+            });
+          } else {
+            setEligibilityNotice('');
+            setEligibilityField(null);
+            setErrors(prev => {
+              const next = { ...prev };
+              if (next.studentId && (next.studentId.includes('Bawal mag-enroll') || next.studentId.includes('Hindi na maaaring') || next.studentId.includes('application'))) {
                 delete next.studentId;
+              }
+              if (next.email && (next.email.includes('Bawal mag-enroll') || next.email.includes('Hindi na maaaring') || next.email.includes('application'))) {
+                delete next.email;
               }
               return next;
             });
@@ -175,6 +209,8 @@ function Enrollment() {
   const [showSample2x2Modal, setShowSample2x2Modal] = useState(false);
   const [photoGuideAction, setPhotoGuideAction] = useState('file'); // 'file' or 'camera'
   const [corUploadWarning, setCorUploadWarning] = useState('');
+  const [isDraggingCor, setIsDraggingCor] = useState(false);
+  const [isDraggingIdPhoto, setIsDraggingIdPhoto] = useState(false);
 
   // Live Camera Capture Modal State & WebRTC Refs
   const [showCameraModal, setShowCameraModal] = useState(false);
@@ -461,7 +497,7 @@ function Enrollment() {
     setFormData({
       lastName: '', firstName: '', middleName: '', suffix: '', studentId: '',
       street: '', municipality: '', province: '',
-      program: '', yearLevel: '', section: '', nstpComponent: '',
+      program: '', yearLevel: '', section: '', enrollmentType: 'Regular', nstpComponent: '',
       birthMonth: '', birthDay: '', birthYear: '', age: '', civilStatus: '', sex: '',
       height: '', weight: '', bloodType: '', contactNumber: '', email: '',
       facebookAccount: '', registeredVoter: '', emergencyContact: '', emergencyNumber: ''
@@ -493,6 +529,27 @@ function Enrollment() {
 
   const validateForm = () => {
     const newErrors = {};
+
+    // Auto-calculate age if missing before validation
+    if (!formData.age || formData.age.toString().trim() === '') {
+      const m = parseInt(formData.birthMonth, 10);
+      const d = parseInt(formData.birthDay, 10);
+      let yStr = String(formData.birthYear || '').trim();
+      let y = parseInt(yStr, 10);
+      if (yStr.length === 2 && y >= 0) y = y <= 30 ? 2000 + y : 1900 + y;
+      if (m && d && y && m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900 && y <= new Date().getFullYear()) {
+        const birth = new Date(y, m - 1, d);
+        if (!isNaN(birth.getTime())) {
+          const today = new Date();
+          let calcAge = today.getFullYear() - birth.getFullYear();
+          const mDiff = today.getMonth() - birth.getMonth();
+          if (mDiff < 0 || (mDiff === 0 && today.getDate() < birth.getDate())) calcAge--;
+          if (calcAge >= 0 && calcAge <= 120) {
+            formData.age = calcAge.toString();
+          }
+        }
+      }
+    }
 
     // Required fields validation (All fields required except middleName)
     const requiredFields = [
@@ -560,7 +617,7 @@ function Enrollment() {
           : `Student ID is too long — ${sidDigits.length} digit${sidDigits.length !== 1 ? 's' : ''} entered, max 12 digits`;
       } else if (isTrollSid(sidDigits)) {
         newErrors.studentId = 'Invalid Student ID — Please enter your authentic CvSU Student Number (e.g. 202410001).';
-      } else if (eligibilityNotice) {
+      } else if (eligibilityNotice && (eligibilityField === 'studentId' || eligibilityField === 'both' || !eligibilityField)) {
         newErrors.studentId = eligibilityNotice;
       }
     }
@@ -570,6 +627,8 @@ function Enrollment() {
       const emailTrim = formData.email.trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim)) {
         newErrors.email = 'Invalid email — please enter a valid email address (e.g. student@gmail.com)';
+      } else if (eligibilityNotice && (eligibilityField === 'email' || eligibilityField === 'both')) {
+        newErrors.email = eligibilityNotice;
       }
     }
 
@@ -642,13 +701,13 @@ function Enrollment() {
   };
 
   const handlePhotoChange = (e) => {
-    const file = e.target.files[0];
+    const file = e?.target?.files?.[0] || (e instanceof File ? e : (e?.name ? e : null));
     if (!file) return;
 
     if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
       if (file.size > 15 * 1024 * 1024) {
         showToast('PDF file is too large (maximum 15 MB). Please select a smaller file or take a photo.', 'error');
-        e.target.value = '';
+        if (e?.target) e.target.value = '';
         return;
       }
       const reader = new FileReader();
@@ -735,11 +794,11 @@ function Enrollment() {
       img.src = ev.target.result;
     };
     reader.readAsDataURL(file);
-    e.target.value = '';
+    if (e?.target) e.target.value = '';
   };
 
   const handleIdPhotoChange = (e) => {
-    const file = e.target.files[0];
+    const file = e?.target?.files?.[0] || (e instanceof File ? e : (e?.name ? e : null));
     if (!file) return;
 
     const reader = new FileReader();
@@ -771,7 +830,7 @@ function Enrollment() {
       img.src = ev.target.result;
     };
     reader.readAsDataURL(file);
-    e.target.value = '';
+    if (e?.target) e.target.value = '';
   };
 
   // Capitalize First Letter of Every Word (Upper Case Every Word only)
@@ -893,6 +952,8 @@ function Enrollment() {
 
       const enrollmentData = {
         ...formData,
+        enrollment_type: formData.enrollmentType || 'Regular',
+        enrollmentType: formData.enrollmentType || 'Regular',
         section: combinedSection,
         studentId: cleanStudentId || formData.studentId.trim(),
         contactNumber: cleanContact || formData.contactNumber.trim(),
@@ -959,15 +1020,28 @@ function Enrollment() {
       console.error('❌ Enrollment submission failed:', error);
       const raw = error?.message || '';
       const isNet = raw.toLowerCase().includes('fetch') || raw.toLowerCase().includes('network') || raw.toLowerCase().includes('timeout') || !navigator.onLine;
-      const friendly = (raw.includes('Bawal mag-enroll') || raw.includes('Hindi na maaaring'))
-        ? raw
-        : (raw.toLowerCase().includes('already exists') || raw.toLowerCase().includes('duplicate'))
-          ? `Student ID "${formData.studentId}" is already registered in the system. Please verify your Student ID.`
-          : isNet
-            ? 'Internet connection was interrupted during submission. Your form entries remain securely saved. Please click "Retry Submission" below.'
-            : raw
-              ? `Submission Notice: ${raw}`
-              : 'Unable to submit due to unstable network connectivity. Your saved data is preserved. Please click Submit again once connection stabilizes.';
+      const cField = error?.conflictField;
+      const isEmailConflict = cField === 'email' || (raw.toLowerCase().includes('email') && !raw.toLowerCase().includes('student'));
+      const isSidConflict = cField === 'studentId' || (raw.toLowerCase().includes('student') && !raw.toLowerCase().includes('email'));
+
+      let friendly = raw;
+      if (raw.includes('Bawal mag-enroll') || raw.includes('Hindi na maaaring')) {
+        friendly = raw;
+      } else if (raw.toLowerCase().includes('already exists') || raw.toLowerCase().includes('duplicate')) {
+        if (isEmailConflict) {
+          friendly = `Email "${formData.email}" is already registered in the system. Please use a different email address.`;
+        } else if (isSidConflict) {
+          friendly = `Student ID "${formData.studentId}" is already registered in the system. Please verify your Student ID.`;
+        } else {
+          friendly = `Student ID "${formData.studentId}" or Email "${formData.email}" is already registered in the system.`;
+        }
+      } else if (isNet) {
+        friendly = 'Internet connection was interrupted during submission. Your form entries remain securely saved. Please click "Retry Submission" below.';
+      } else if (raw) {
+        friendly = `Submission Notice: ${raw}`;
+      } else {
+        friendly = 'Unable to submit due to unstable network connectivity. Your saved data is preserved. Please click Submit again once connection stabilizes.';
+      }
       showToast(friendly, 'error');
       setSubmitErrorNotice(friendly);
     } finally {
@@ -1325,14 +1399,16 @@ function Enrollment() {
                       onChange={handleChange}
                       className={`w-full px-4 py-2.5 text-xs sm:text-sm bg-white border rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none transition-all font-medium ${errors.studentId ? 'border-red-500 bg-red-50/50' : 'border-gray-200'}`}
                     />
-                    {errors.studentId && !eligibilityNotice && <p className="text-red-500 text-[11px] font-bold mt-1">{errors.studentId}</p>}
+                    {errors.studentId && (!eligibilityNotice || (eligibilityField !== 'studentId' && eligibilityField !== 'both')) && (
+                      <p className="text-red-500 text-[11px] font-bold mt-1">{errors.studentId}</p>
+                    )}
                     {isCheckingEligibility && (
                       <p className="text-[11px] text-gray-500 font-medium mt-1 flex items-center gap-1.5">
                         <span className="w-2.5 h-2.5 rounded-full border border-emerald-600 border-t-transparent animate-spin"></span>
                         Checking student enrollment history...
                       </p>
                     )}
-                    {eligibilityNotice && (
+                    {eligibilityNotice && (eligibilityField === 'studentId' || eligibilityField === 'both' || !eligibilityField) && (
                       <div className="mt-2 p-2.5 bg-red-50 border border-red-300 rounded-xl text-red-900 text-xs font-bold flex items-start gap-2 shadow-2xs animate-fade-in">
                         <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                         <div>
@@ -1360,6 +1436,18 @@ function Enrollment() {
                       onChange={handleChange}
                       className={`w-full px-4 py-2.5 text-xs sm:text-sm bg-white border rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 outline-none transition-all font-medium ${errors.email ? 'border-red-500 bg-red-50/50' : 'border-gray-200'}`}
                     />
+                    {errors.email && (!eligibilityNotice || (eligibilityField !== 'email' && eligibilityField !== 'both')) && (
+                      <p className="text-red-500 text-[11px] font-bold mt-1">{errors.email}</p>
+                    )}
+                    {eligibilityNotice && (eligibilityField === 'email' || eligibilityField === 'both') && (
+                      <div className="mt-2 p-2.5 bg-red-50 border border-red-300 rounded-xl text-red-900 text-xs font-bold flex items-start gap-2 shadow-2xs animate-fade-in">
+                        <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-black text-red-950 text-[11px] uppercase tracking-wide">Email Already Registered</p>
+                          <p className="font-medium text-[11px] text-red-800 mt-0.5 leading-snug">{eligibilityNotice}</p>
+                        </div>
+                      </div>
+                    )}
                     {errors.email && <p className="text-red-500 text-[11px] font-bold mt-1">{errors.email}</p>}
                   </div>
                 </div>
@@ -1765,6 +1853,44 @@ function Enrollment() {
                   </div>
                 </div>
 
+                {/* Enrollment Classification */}
+                <div className="mb-4 p-3.5 bg-emerald-50/70 rounded-2xl border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <label className="block text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-emerald-950 mb-0.5">
+                      Enrollment Classification / Type *
+                    </label>
+                    <p className="text-[11px] text-emerald-800/90 font-medium">
+                      Select whether you are a Regular Enrollee or a Cross-Enrollee (from another department/campus).
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setFormData(prev => ({ ...prev, enrollmentType: 'Regular' }))}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center gap-1.5 ${
+                        (formData.enrollmentType || 'Regular') === 'Regular'
+                          ? 'bg-emerald-700 text-white shadow-sm ring-2 ring-emerald-600/30'
+                          : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
+                      }`}
+                    >
+                      <CheckCircle className={`w-3.5 h-3.5 ${(formData.enrollmentType || 'Regular') === 'Regular' ? 'text-white' : 'text-transparent'}`} />
+                      Regular Enrollment
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFormData(prev => ({ ...prev, enrollmentType: 'Cross Enrollment' }))}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center gap-1.5 ${
+                        formData.enrollmentType === 'Cross Enrollment'
+                          ? 'bg-amber-600 text-white shadow-sm ring-2 ring-amber-500/30'
+                          : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
+                      }`}
+                    >
+                      <CheckCircle className={`w-3.5 h-3.5 ${formData.enrollmentType === 'Cross Enrollment' ? 'text-white' : 'text-transparent'}`} />
+                      Cross Enrollment
+                    </button>
+                  </div>
+                </div>
+
                 <div className="grid md:grid-cols-3 gap-4">
                   <div>
                     <label htmlFor="program" className="block text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-gray-700 mb-1.5">Program *</label>
@@ -1831,15 +1957,15 @@ function Enrollment() {
                 </div>
               </div>
 
-              {/* Step 3: Select NSTP Component Track */}
+              {/* Step 3: Select NSTP Component */}
               <div className="bg-gray-50/70 rounded-2xl sm:rounded-3xl p-4 sm:p-6 lg:p-8 border border-gray-100/90 shadow-2xs">
                 <div className="flex items-center gap-3 mb-5 pb-3 border-b border-gray-200/80">
                   <div className="w-9 h-9 rounded-2xl bg-emerald-700 text-white flex items-center justify-center font-black text-sm shadow-sm shrink-0">
                     <Award className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-base font-black text-emerald-950">3. Select NSTP Component Track *</h3>
-                    <p className="text-xs text-gray-500 font-medium">Choose your preferred National Service Training Program track</p>
+                    <h3 className="text-base font-black text-emerald-950">3. Select NSTP Component *</h3>
+                    <p className="text-xs text-gray-500 font-medium">Choose your preferred National Service Training Program component (CWTS, LTS, or ROTC)</p>
                   </div>
                 </div>
 
@@ -2028,15 +2154,29 @@ function Enrollment() {
 
                 {!registrationPhoto ? (
                   <div
-                    className={`border-2 border-dashed rounded-3xl p-8 text-center transition-all bg-white ${errors.registrationPhoto ? 'border-red-400 bg-red-50/40' : 'border-emerald-200 hover:border-emerald-500 hover:shadow-sm'
-                      }`}
+                    onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsDraggingCor(true); }}
+                    onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsDraggingCor(false); }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingCor(false);
+                      const file = e.dataTransfer?.files?.[0];
+                      if (file) handlePhotoChange(file);
+                    }}
+                    className={`border-2 border-dashed rounded-3xl p-8 text-center transition-all bg-white ${
+                      isDraggingCor
+                        ? 'border-emerald-600 bg-emerald-50 ring-4 ring-emerald-500/20 scale-[1.01]'
+                        : errors.registrationPhoto ? 'border-red-400 bg-red-50/40' : 'border-emerald-200 hover:border-emerald-500 hover:shadow-sm'
+                    }`}
                   >
                     <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto mb-3 border border-emerald-100">
-                      <Upload className="w-7 h-7" />
+                      <Upload className={`w-7 h-7 transition-transform ${isDraggingCor ? 'scale-125 animate-bounce text-emerald-600' : ''}`} />
                     </div>
-                    <h4 className="text-sm font-black text-emerald-950 mb-1">Upload Registration Form (COR)</h4>
+                    <h4 className="text-sm font-black text-emerald-950 mb-1">
+                      {isDraggingCor ? 'Drop Registration Form (COR) Here' : 'Upload Registration Form (COR)'}
+                    </h4>
                     <p className="text-xs text-gray-500 mb-5 max-w-sm mx-auto">
-                      Supports PDF, PNG, JPG, or HEIC files. Ensure student number, name, and enrolled courses are clearly readable.
+                      Drag &amp; drop file here or click buttons below. Supports PDF, PNG, JPG, or HEIC files.
                     </p>
                     <div className="flex flex-col sm:flex-row gap-3 justify-center">
                       <button
@@ -2149,15 +2289,29 @@ function Enrollment() {
 
                 {!idPhoto2x2 ? (
                   <div
-                    className={`border-2 border-dashed rounded-3xl p-8 text-center transition-all bg-white ${errors.idPhoto2x2 ? 'border-red-400 bg-red-50/40' : 'border-emerald-200 hover:border-emerald-500 hover:shadow-sm'
-                      }`}
+                    onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsDraggingIdPhoto(true); }}
+                    onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsDraggingIdPhoto(false); }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingIdPhoto(false);
+                      const file = e.dataTransfer?.files?.[0];
+                      if (file) handleIdPhotoChange(file);
+                    }}
+                    className={`border-2 border-dashed rounded-3xl p-8 text-center transition-all bg-white ${
+                      isDraggingIdPhoto
+                        ? 'border-emerald-600 bg-emerald-50 ring-4 ring-emerald-500/20 scale-[1.01]'
+                        : errors.idPhoto2x2 ? 'border-red-400 bg-red-50/40' : 'border-emerald-200 hover:border-emerald-500 hover:shadow-sm'
+                    }`}
                   >
                     <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto mb-3 border border-emerald-100">
-                      <Camera className="w-7 h-7" />
+                      <Camera className={`w-7 h-7 transition-transform ${isDraggingIdPhoto ? 'scale-125 animate-bounce text-emerald-600' : ''}`} />
                     </div>
-                    <h4 className="text-sm font-black text-emerald-950 mb-1">Upload 2x2 ID Photo</h4>
+                    <h4 className="text-sm font-black text-emerald-950 mb-1">
+                      {isDraggingIdPhoto ? 'Drop 2x2 ID Photo Here' : 'Upload 2x2 ID Photo'}
+                    </h4>
                     <p className="text-xs text-gray-500 mb-4 max-w-sm mx-auto">
-                      Please upload a formal 2x2 photo with a plain white background and a collared shirt.
+                      Drag &amp; drop photo here or choose options below. Formal 2x2 photo with a plain white background and a collared shirt.
                     </p>
                     <div className="flex flex-col sm:flex-row gap-3 justify-center">
                       <button
@@ -2365,10 +2519,7 @@ function Enrollment() {
           >
             {/* Header */}
             <div className="bg-gradient-to-r from-emerald-950 via-emerald-900 to-teal-950 text-white p-3.5 sm:p-6 flex items-center justify-between shadow-sm shrink-0">
-              <div className="flex items-center space-x-3.5">
-                <div className="w-11 h-11 rounded-2xl bg-amber-400/20 border border-amber-400/30 flex items-center justify-center text-amber-300 shadow-xs shrink-0">
-                  <ShieldCheck className="w-6 h-6" />
-                </div>
+              <div className="flex items-center">
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="text-[10px] uppercase tracking-widest font-black text-amber-300 bg-amber-400/15 px-2 py-0.5 rounded-full border border-amber-400/25">
@@ -2657,7 +2808,7 @@ function Enrollment() {
         </div>
       )}
 
-      {/* Track Selection Confirmation Modal */}
+      {/* Component Selection Confirmation Modal */}
       {pendingTrack && (
         <div
           className="fixed inset-0 bg-emerald-950/75 backdrop-blur-md flex items-center justify-center z-50 p-4 animate-fade-in"
@@ -2672,7 +2823,7 @@ function Enrollment() {
             </h3>
 
             <p className="text-gray-600 text-xs sm:text-sm font-medium leading-relaxed mb-4">
-              Are you sure you want to select <strong className="text-emerald-900 font-black">{pendingTrack.title} ({pendingTrack.subtitle})</strong> as your official NSTP Track Component?
+              Are you sure you want to select <strong className="text-emerald-900 font-black">{pendingTrack.title} ({pendingTrack.subtitle})</strong> as your official NSTP Component?
             </p>
 
             <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 mb-6 text-left text-xs font-semibold text-emerald-900">
