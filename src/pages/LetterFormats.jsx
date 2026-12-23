@@ -299,9 +299,11 @@ export default function LetterFormats() {
     return ['All', 'ROTC', 'CWTS', 'LTS'];
   }, [user]);
 
-  const sourceTemplates = viewingArchive
-    ? (Array.isArray(archiveViewData?.letterData) ? archiveViewData.letterData : (archiveViewData?.data?.letterData || []))
-    : templates;
+  const sourceTemplates = useMemo(() => (
+    viewingArchive
+      ? (Array.isArray(archiveViewData?.letterData) ? archiveViewData.letterData : (archiveViewData?.data?.letterData || []))
+      : templates
+  ), [viewingArchive, archiveViewData, templates]);
 
   const filteredTemplates = useMemo(() => {
     return sourceTemplates

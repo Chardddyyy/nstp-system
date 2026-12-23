@@ -108,15 +108,29 @@ io.on('connection', (socket) => {
   }
 
   socket.on('authenticate', (data) => {
-    if (data && data.userId) {
-      socket.join(`user_${data.userId}`);
-      if (data.department) socket.join(`dept_${data.department}`);
-      if (data.role === 'admin') socket.join('role_admin');
+    let verifiedUser = socket.user;
+    if (!verifiedUser && data?.token) {
+      try {
+        const cleanToken = String(data.token).startsWith('Bearer ') ? String(data.token).slice(7) : String(data.token);
+        verifiedUser = jwt.verify(cleanToken, JWT_SECRET);
+        socket.user = verifiedUser;
+      } catch (_) {
+        verifiedUser = null;
+      }
+    }
+    if (verifiedUser && verifiedUser.id) {
+      socket.join(`user_${verifiedUser.id}`);
+      if (verifiedUser.department) socket.join(`dept_${verifiedUser.department}`);
+      if (verifiedUser.role === 'admin') socket.join('role_admin');
     }
   });
 
-  socket.on('join_conversation', (convId) => {
-    if (convId) socket.join(`conv_${convId}`);
+  socket.on('join_conversation', async (convId) => {
+    if (!convId || !socket.user?.id) return;
+    try {
+      const allowed = await userCanAccessConversation(convId, socket.user.id, socket.user.role);
+      if (allowed) socket.join(`conv_${convId}`);
+    } catch (_) {}
   });
 
   socket.on('leave_conversation', (convId) => {

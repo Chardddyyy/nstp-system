@@ -163,15 +163,6 @@ export default function Sidebar({ open, onClose, onLogout, user, archiveMode = f
     onClose();
   }
 
-  function handleOpenGoogleDrive(e) {
-    if (e) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-    if (typeof onClose === 'function') onClose();
-    window.open(GDRIVE_URL, '_blank', 'noopener,noreferrer');
-  }
-
   function navClass(path) {
     const active = location.pathname === path;
     return `w-full min-h-[46px] flex items-center justify-between px-4 py-3 rounded-xl transition-all duration-200 active:scale-95 cursor-pointer select-none ${

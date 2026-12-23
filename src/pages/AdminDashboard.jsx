@@ -4564,9 +4564,6 @@ function AdminDashboard() {
                       ? archiveViewData.letterData
                       : savedTemplates;
 
-                    const addedCount = displayLetters.filter(l => l.isCustom || l.isAdded || l.file?.data).length;
-                    const removedCount = archiveViewData.deletedLetters?.length || 0;
-
                     return (
                       <div className="space-y-3">
                         {/* Summary of Archived Letter Formats */}
